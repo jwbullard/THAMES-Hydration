@@ -110,17 +110,6 @@ public:
   ChemicalSystem *getChemSys() const { return chemSys_; }
 
   /**
-  @brief Set the multiplicative adjustment to clinker phase rate constant due to
-  pozzolans
-
-  @param pfk is the specific surface area [m<sup>2</sup>/kg]
-  */
-  virtual void setPfk(double pfk) {
-    // Most components do not have a pfk variable, generically return
-    return;
-  }
-
-  /**
   @brief Get the type of kinetic model
 
   @return a string indicating the model type

@@ -300,12 +300,6 @@ void KineticController::parseDoc(const string &docName) {
     exit(1);
   }
 
-  /// All kinetic components have been parsed now.  Next, this block tries
-  /// to handle pozzolanic effects (loi, SiO2 content, etc.) on any other
-  /// kinetic phases
-
-  setPozzEffectOnPK();
-
   return;
 }
 
@@ -1630,66 +1624,6 @@ void KineticController::makeModel(struct KineticData &kineticData) {
   }
 
   phaseKineticModel_.push_back(km);
-
-  return;
-}
-
-void KineticController::setPozzEffectOnPK(void) {
-
-  /// @todo This is the block where the influence of some components on the
-  /// kinetic parameters of other components can be set.
-
-  double refloi = 0.8;
-  double loi = refloi;
-  double maxloi = refloi;
-  double sio2val = 0.94;
-  double refsio2val = 0.94;
-  double phaseSA = 29.0;
-  double refPhaseSA = 29.0;
-  double minpozzeffect = 1.0;
-  double pozzeffect = 1.0;
-
-  int size = phaseKineticModel_.size();
-
-  for (int midx = 0; midx < size; ++midx) {
-    loi = phaseKineticModel_[midx]->getLossOnIgnition();
-    if (loi > maxloi)
-      maxloi = loi;
-    if (phaseKineticModel_[midx]->getType() == PozzolanicType) {
-      sio2val = phaseKineticModel_[midx]->getSio2();
-      phaseSA =
-          lattice_->getSurfaceArea(phaseKineticModel_[midx]->getMicroPhaseId());
-      pozzeffect = pow((sio2val / refsio2val), 2.0) * (phaseSA / refPhaseSA);
-      if (pozzeffect < minpozzeffect)
-        minpozzeffect = pozzeffect > 0.8 ? pozzeffect : 0.8;
-      std::clog << endl
-                << "KineticController::setPozzEffectOnPK for midx = " << midx
-                << " (microPhaseId =  "
-                << phaseKineticModel_[midx]->getMicroPhaseId()
-                << ", microPhaseName = " << phaseKineticModel_[midx]->getName()
-                << endl;
-
-      std::clog << "  Ref LOI = " << refloi << endl;
-      std::clog << "  LOI     = " << loi << endl;
-      std::clog << "  Max LOI = " << maxloi << endl;
-      std::clog << "  SiO2     = " << sio2val << endl;
-      std::clog << "  Ref SiO2 = " << refsio2val << endl;
-      std::clog << "  BET      = " << phaseSA << endl;
-      std::clog << "  Ref BET  = " << refPhaseSA << endl;
-      std::clog << "  Pozz Effect     = " << pozzeffect << endl;
-      std::clog << "  Min Pozz Effect = " << minpozzeffect << endl;
-      std::clog.flush();
-    }
-  }
-
-  minpozzeffect *= (refloi / maxloi);
-
-  /// The way this is set up, 0.0 <= refloi / maxloi <= 1.0
-  for (int midx = 0; midx < size; ++midx) {
-    if (phaseKineticModel_[midx]->getType() == ParrotKillohType) {
-      phaseKineticModel_[midx]->setPfk(minpozzeffect);
-    }
-  }
 
   return;
 }

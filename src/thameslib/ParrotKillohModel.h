@@ -119,8 +119,6 @@ protected:
   double dorHcoeff_;
   double critDOR_;   /**< List of critical degrees of hydration for w/c
                           effect in the Parrot and Killoh model */
-  double pfk_;       /**< Multiplicative factor for k's to account for
-                          effects of pozzolanic additions */
   double arrhenius_; /**< arrhenius factor */
 
 public:
@@ -203,26 +201,6 @@ public:
   @return the <i>K</i><sub>2</sub> value for the phase in the PK model
   */
   double getK3() const { return k3_; }
-
-  /**
-  @brief Set the multiplicative factor for k's due to pozzolanic effects
-
-  @param pfk is the multiplicative factor to set.
-  */
-  void setPfk(const double pfk) {
-    pfk_ = pfk;
-    if (pfk_ < 1.0e-5)
-      pfk_ = 1.0e-5;
-  }
-
-  /**
-  @brief Get the multiplicative factor for k's due to pozzolanic effects
-
-  @note NOT USED.
-
-  @return the pfk_ value for the phase in the PK model
-  */
-  double getPfk() const { return pfk_; }
 
   /**
   @brief Get the list of <i>N</i><sub>1</sub> values for clinker phases in the

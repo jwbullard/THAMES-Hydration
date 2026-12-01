@@ -41,7 +41,6 @@ ParrotKillohModel::ParrotKillohModel() {
   k1_ = 1.0;
   k2_ = 1.0;
   k3_ = 1.0;
-  pfk_ = 1.0;
   n1_ = 1.0;
   n3_ = 1.0;
   activationEnergy_ = 0.0;
@@ -127,9 +126,6 @@ ParrotKillohModel::ParrotKillohModel(ChemicalSystem *cs, Lattice *lattice,
   k2_ = kineticData.k2;
   k3_ = kineticData.k3;
 
-  /// Default to no pozzolanic influence on clinker phases
-
-  pfk_ = 1.0;
 
   n1_ = kineticData.n1;
   n3_ = kineticData.n3;
@@ -257,7 +253,7 @@ void ParrotKillohModel::calculateKineticStep(const double timestep,
 
       // double rate_ini = rate;
 
-      rate *= (pfk_ * rhFactor_ * arrhenius_ / H_PER_DAY); // rate is R @ t-1
+      rate *= (rhFactor_ * arrhenius_ / H_PER_DAY); // rate is R @ t-1
 
       double prod = rate * timestep;
 
@@ -265,8 +261,17 @@ void ParrotKillohModel::calculateKineticStep(const double timestep,
 
       wcFactor = 1.0;
 
+      // Water/space limitation (Parrot & Killoh 1984; Lothenbach et al.):
+      // f = [1 + 3.333 (H w/c - alpha_total)]^4 once alpha_total > H w/c.
+      // It must use the TOTAL clinker DOR, as the trigger does. Using this
+      // phase's own DOR made f > 1 for a phase lagging behind critDOR_ and
+      // accelerated it. The base is clamped at zero so f cannot rise again
+      // (even power) once alpha_total exceeds critDOR_ + 0.3.
       if (totalDOR > critDOR_) {
-        wcFactor = pow((1 + 3.333 * (critDOR_ - newDOR)), 4);
+        double base = 1.0 + 3.333 * (critDOR_ - totalDOR);
+        if (base < 0.0)
+          base = 0.0;
+        wcFactor = pow(base, 4);
         prod = timestep * rate * wcFactor;
         newDOR = DOR + prod; // Could exceed 1.0 but we address that below
       }
@@ -299,7 +304,7 @@ void ParrotKillohModel::calculateKineticStep(const double timestep,
                   << "    microPhase = " << name_
                   << "    GEMPhaseIndex = " << GEMPhaseId_
                   << " ******************" << endl;
-        std::clog << "   PKM_hT   " << "pfk_: " << pfk_ << "    k1 = " << k1_
+        std::clog << "   PKM_hT   " << "k1 = " << k1_
                   << "    n1 = " << n1_ << "    k2 = " << k2_
                   << "    k3 = " << k3_ << "    n3 = " << n3_ << endl;
         std::clog << "   PKM_hT   " << "dorHcoeff_: " << dorHcoeff_
@@ -390,7 +395,7 @@ double ParrotKillohModel::estimateInitialDissolutionRate() const {
     rate = diffrate;
 
   // Apply temperature and RH corrections, convert from per-day to per-hour
-  rate *= (pfk_ * rhFactor_ * arrhenius_ / H_PER_DAY);
+  rate *= (rhFactor_ * arrhenius_ / H_PER_DAY);
 
   return rate;
 }
@@ -449,7 +454,7 @@ double ParrotKillohModel::getCurrentMolarRate(double scaledMass) const {
 
   // Apply temperature, RH corrections, convert from per-day to per-hour
   // This gives d(DOR)/dt in units of 1/hour
-  rate *= (pfk_ * rhFactor_ * arrhenius_ / H_PER_DAY);
+  rate *= (rhFactor_ * arrhenius_ / H_PER_DAY);
 
   // Convert from d(DOR)/dt to molar rate:
   // d(mass)/dt = initScaledMass_ * d(DOR)/dt  [g/100g/hour]

@@ -732,12 +732,6 @@ public:
   // }
 
   /**
-  @brief Set the effect of pozzolans on Parrot-Killoh kinetics
-
-  */
-  void setPozzEffectOnPK(void);
-
-  /**
   @brief Master method for implementing phase kinetics
 
   In a given time step, a certain number of moles of each phase may
