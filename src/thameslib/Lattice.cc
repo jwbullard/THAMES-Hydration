@@ -902,16 +902,19 @@ percolation::Result Lattice::assessRigidityPercolation() const {
 
 percolation::Result Lattice::assessCapillaryPercolation() const {
   ///
-  /// Empty capillaries belong to the pathway just as saturated ones do:
-  /// water imbibes into a void as readily as it flows through solution. No
-  /// bonding rule applies, so every contact between two pore voxels counts
-  /// and no particle ids are needed.
+  /// Only water-filled capillaries count. Depercolation means water can no
+  /// longer move through the paste, and an emptied pore carries none. Empty
+  /// voxels must also be left out for a second reason: in sealed curing they
+  /// empty as one connected cluster that no product can grow into, so
+  /// counting them kept a permanent "capillary" path spanning the box (sealed
+  /// pastes never depercolated, and some re-percolated at late age). No
+  /// bonding rule applies, so every contact between two water-filled voxels
+  /// counts and no particle ids are needed.
   ///
 
   vector<char> participates(numSites_, 0);
   for (int i = 0; i < numSites_; i++) {
-    const int phaseId = site_[i].getMicroPhaseId();
-    if (phaseId == VOIDID || phaseId == ELECTROLYTEID)
+    if (site_[i].getMicroPhaseId() == ELECTROLYTEID)
       participates[i] = 1;
   }
 

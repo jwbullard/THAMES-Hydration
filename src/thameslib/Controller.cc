@@ -1220,6 +1220,7 @@ void Controller::doCycle(double elemTimeInterval) {
 
       /// The step is accepted: let the C-S-H gel envelope it computed stand.
       chemSys_->commitCSHEnvelope();
+      chemSys_->commitWaterImbibed();
 
       /// Assess connectivity on the successful-cycle path only: a cycle that
       /// GEMS rejected gets retried from the same state, so assessing it

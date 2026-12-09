@@ -664,8 +664,15 @@ class ChemicalSystem {
   needed to report chemical shrinkage, which is the volume change of the
   REACTION and so must exclude matter that entered from outside. ASTM C1608
   measures exactly this quantity, as the water a saturated specimen takes up.
+
+  Kept as a committed total plus the current cycle's trial increment, like
+  the C-S-H envelope: a cycle that is retried restores the chemical state and
+  recomputes the increment, so adding on every call counted retried cycles
+  more than once (alpha-4.6 and earlier inflated saturated chemical
+  shrinkage this way).
   */
-  double cumulativeWaterImbibed_;
+  double waterImbibedCommitted_;
+  double waterImbibedTrial_; /**< This cycle's increment, not yet accepted */
 
   double initGEMVolume_; /**< Initial absolute volume of the microstructure,
                               units are m3/100g */
@@ -4112,9 +4119,24 @@ public:
   /**
   @brief Get the volume of water imbibed from outside so far (m3/100 g).
 
+  Includes the current cycle's increment, which Controller writes to the
+  output before it commits the step.
+
   @return the cumulative imbibed water volume
   */
-  double getCumulativeWaterImbibed() const { return cumulativeWaterImbibed_; }
+  double getCumulativeWaterImbibed() const {
+    return waterImbibedCommitted_ + waterImbibedTrial_;
+  }
+
+  /**
+  @brief Accept the current cycle's imbibed-water increment
+
+  Called by Controller once a step is accepted, next to commitCSHEnvelope.
+  */
+  void commitWaterImbibed(void) {
+    waterImbibedCommitted_ += waterImbibedTrial_;
+    waterImbibedTrial_ = 0.0;
+  }
 
   /**
   @brief Get the volume of a GEM CSD phase (by id).

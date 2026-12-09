@@ -185,7 +185,9 @@ void testCapillaryDepercolation() {
   expect(r.direction[0].spans && r.direction[2].spans,
          "capillary slab: spans x and z");
 
-  // Products seal one plane of it: the path along x is cut everywhere.
+  // One plane stops carrying water, whether products fill it or it empties
+  // in sealed curing (an emptied voxel is not capillary water): the path
+  // along x is cut everywhere.
   for (int iz = 0; iz < n; ++iz)
     for (int iy = 0; iy < 2; ++iy)
       participates[idx(n / 2, iy, iz, n, n)] = 0;

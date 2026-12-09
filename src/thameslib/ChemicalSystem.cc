@@ -950,7 +950,8 @@ void ChemicalSystem::parseDoc(const string &docName) {
   cdi = it.value().find("saturated");
   int satstate = cdi.value();
   isSaturated_ = (satstate != 0) ? true : false;
-  cumulativeWaterImbibed_ = 0.0;
+  waterImbibedCommitted_ = 0.0;
+  waterImbibedTrial_ = 0.0;
 
   ///
   /// Run temperature. GEM_restore_MT has already set T_ from the DBR file's
@@ -3108,6 +3109,10 @@ int ChemicalSystem::calculateState(double time, bool isFirst = false,
     //      << microPhaseMass_[isParrotKilloh_[i]] << endl;
   }
 
+  /// No increment unless the saturated branch below finds one; a retry
+  /// recomputes it from the restored state.
+  waterImbibedTrial_ = 0.0;
+
   if (isSaturated_) { // System is saturated
 
     double water_molesincr = 0;
@@ -3155,10 +3160,12 @@ int ChemicalSystem::calculateState(double time, bool isFirst = false,
         std::clog << "    water_molesincr = " << water_molesincr << endl;
       }
       DCMoles_[waterDCId_] += water_molesincr;
-      /// Keep a running total: chemical shrinkage is the volume change of the
-      /// reaction, so water that came from outside has to be accounted for
-      /// separately rather than counted as reaction product.
-      cumulativeWaterImbibed_ += water_volincr;
+      /// Chemical shrinkage is the volume change of the reaction, so water
+      /// that came from outside has to be accounted for separately rather
+      /// than counted as reaction product. Assign, do not add: a retried
+      /// cycle restores DCMoles_ and calls this again, and only the last
+      /// call's increment is real. Controller commits it on acceptance.
+      waterImbibedTrial_ = water_volincr;
 
       // double waterMolarMass = getDCMolarMass(wDCId);
       microPhaseMass_[ELECTROLYTEID] += (water_molesincr * waterMolarMass_);

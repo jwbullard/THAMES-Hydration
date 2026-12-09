@@ -22,9 +22,11 @@ inside one original grain. That last clause is what stops grains which merely
 touch after flocculation from reading as a connected solid path, which would
 otherwise report set at t = 0.
 
-**Capillary percolation.** `participates` marks VOID and ELECTROLYTE voxels,
+**Capillary percolation.** `participates` marks ELECTROLYTE voxels only,
 `bonds` is all true, and `particleId` is empty: connectivity is then purely
-geometric.
+geometric. Emptied (VOID) voxels are left out: they carry no water, and in
+sealed curing they form a permanent connected cluster that would otherwise
+keep the "capillary" network spanning forever.
 
 **Periodicity.** Each direction is assessed in its own labeling pass with
 that axis NON-periodic and the other two periodic, as VCCTL did. A path may
