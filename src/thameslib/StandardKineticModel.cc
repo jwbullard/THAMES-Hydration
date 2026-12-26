@@ -9,6 +9,7 @@
 #include <cmath>
 #include <limits>
 
+#include "KineticArea.h"
 #include "NucleationRate.h"
 
 using std::cout;
@@ -177,8 +178,8 @@ void StandardKineticModel::calculateKineticStep(const double timestep,
     // ---------- CNT bypass (guard G3 in docs/CNT_ARCHITECTURE.md) ----------
     // If this phase has a nucleation block AND currently has zero mass,
     // skip the entire rate calculation. Two consequences:
-    //   * The classical "area = 1.0" fallback at line ~199 below (which
-    //     lets Standard produce a nonzero rate from zero surface area)
+    //   * The nominal area below (KineticArea.h, which lets Standard
+    //     produce a nonzero rate for a phase with no voxels)
     //     cannot spontaneously precipitate the phase.
     //   * DCMoles_ is not touched here, so the pre-loop CNT-lock in
     //     KineticController::calculateKineticStep (which set DC upper and
@@ -197,9 +198,9 @@ void StandardKineticModel::calculateKineticStep(const double timestep,
     // area if that ends up being important. The units of area are m2 per 100
     // g of intial total solid
 
-    double area = lattice_->getSurfaceArea(microPhaseId_);
-    if (area <= 1.0e-9)
-      area = 1.0;
+    double area =
+        kinetic_area::effectiveArea(lattice_->getSurfaceArea(microPhaseId_),
+                                    lattice_->getCount(microPhaseId_));
 
     // surfaceAreaMultiplier_ is a way to account for the influence
     // of subvoxel porosity that increases the total surface area in a voxel.
@@ -498,10 +499,9 @@ double StandardKineticModel::getCurrentMolarRate(double scaledMass) const {
   }
 
   // Get current surface area from lattice
-  double area = lattice_->getSurfaceArea(microPhaseId_);
-  if (area <= 1.0e-9) {
-    area = 1.0;
-  }
+  double area =
+      kinetic_area::effectiveArea(lattice_->getSurfaceArea(microPhaseId_),
+                                  lattice_->getCount(microPhaseId_));
   area *= surfaceAreaMultiplier_;
 
   // Get current saturation index

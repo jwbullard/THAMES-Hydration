@@ -8810,8 +8810,9 @@ void Lattice::calcSurfaceAreas(void) {
   Site *ste, *stenb;
   double d_convFactDbl2IntPor = static_cast<double>(convFactDbl2IntPor_);
 
-  surfaceArea_.resize(numMicroPhases_, 0.0);
-  specificSurfaceArea_.resize(numMicroPhases_, 0.0);
+  // assign, not resize: the sums below must start from zero on every call
+  surfaceArea_.assign(numMicroPhases_, 0.0);
+  specificSurfaceArea_.assign(numMicroPhases_, 0.0);
 
   for (int phId = 0; phId < numMicroPhases_; ++phId) {
     for (int i = 0; i < numSites_; i++) {
@@ -8851,6 +8852,8 @@ void Lattice::calcSurfaceArea(int phId) {
   vector<Isite> isite = interface_[phId].getDissolutionSites();
   int size = isite.size();
   double d_convFactDbl2IntPor = static_cast<double>(convFactDbl2IntPor_);
+
+  surfaceArea_[phId] = 0.0;
 
   for (int i = 0; i < size; i++) {
     stId = isite[i].getId();

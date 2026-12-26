@@ -24,6 +24,7 @@ StandardKineticModel's.
 #include <iomanip>
 #include <limits>
 
+#include "KineticArea.h"
 #include "NucleationRate.h"
 #include "SaturatingRate.h"
 
@@ -123,7 +124,7 @@ void SaturatingRateModel::calculateKineticStep(const double timestep,
     // CNT bypass (guard G3 in docs/CNT_ARCHITECTURE.md, mirrors
     // StandardKineticModel.cc:195). When the phase has a CNT block
     // configured AND currently holds zero mass, refuse to compute a
-    // rate here so nothing sneaks in via the area = 1.0 fallback below.
+    // rate here so nothing sneaks in via the nominal area below (KineticArea.h).
     // CNT placement is then the sole entry point for this phase, and the
     // KineticController's DC-limit lock upstream still holds.
     if (nucleation_.has_value() && scaledMass <= 0.0) {
@@ -131,9 +132,9 @@ void SaturatingRateModel::calculateKineticStep(const double timestep,
       return;
     }
 
-    double area = lattice_->getSurfaceArea(microPhaseId_);
-    if (area <= 1.0e-9)
-      area = 1.0;
+    double area =
+        kinetic_area::effectiveArea(lattice_->getSurfaceArea(microPhaseId_),
+                                    lattice_->getCount(microPhaseId_));
     area *= surfaceAreaMultiplier_;
 
     double S = chemSys_->getMicroPhaseSI(microPhaseId_);
@@ -339,9 +340,9 @@ double SaturatingRateModel::getCurrentMolarRate(double scaledMass) const {
     return 0.0;
   }
 
-  double area = lattice_->getSurfaceArea(microPhaseId_);
-  if (area <= 1.0e-9)
-    area = 1.0;
+  double area =
+      kinetic_area::effectiveArea(lattice_->getSurfaceArea(microPhaseId_),
+                                  lattice_->getCount(microPhaseId_));
   area *= surfaceAreaMultiplier_;
 
   const double S = chemSys_->getMicroPhaseSI(microPhaseId_);

@@ -91,3 +91,11 @@ clang++ -std=c++17 -O2 -Wall \
     -o test_kinetic_timestep_limit \
     test_kinetic_timestep_limit.cc
 ./test_kinetic_timestep_limit
+
+echo ""
+echo "=== test_kinetic_area ==="
+clang++ -std=c++17 -O2 -Wall \
+    -I../thameslib \
+    -o test_kinetic_area \
+    test_kinetic_area.cc
+./test_kinetic_area
