@@ -1069,20 +1069,16 @@ void ChemicalSystem::parseSolutionComp(const json::iterator cdi) {
 
   double totcharge, ioncharge, speciescharge;
   totcharge = 0.0;
-  map<int, double>::iterator it = initialSolutionComposition_.begin();
-  while (it != initialSolutionComposition_.end()) {
-    ioncharge = (DCCharge_[it->first]);
-    speciescharge = (it->second) * ioncharge;
+  for (const auto &dc : initialSolutionComposition_) {
+    ioncharge = (DCCharge_[dc.first]);
+    speciescharge = (dc.second) * ioncharge;
     totcharge += speciescharge;
-    it++;
   }
 
-  it = fixedSolutionComposition_.begin();
-  while (it != fixedSolutionComposition_.end()) {
-    ioncharge = (DCCharge_[it->first]);
-    speciescharge = (it->second) * ioncharge;
+  for (const auto &dc : fixedSolutionComposition_) {
+    ioncharge = (DCCharge_[dc.first]);
+    speciescharge = (dc.second) * ioncharge;
     totcharge += speciescharge;
-    it++;
   }
   if (abs(totcharge) > 1.0e-9) {
     throw DataException("ChemicalSystem", "parseSolutionComp",
@@ -1090,12 +1086,10 @@ void ChemicalSystem::parseSolutionComp(const json::iterator cdi) {
   }
 
   totcharge = 0.0;
-  it = attackSolutionComposition_.begin();
-  while (it != attackSolutionComposition_.end()) {
-    totcharge += ((it->second) * (DCCharge_[it->first]));
-    // std::clog << DCName_[it->first]
+  for (const auto &dc : attackSolutionComposition_) {
+    totcharge += ((dc.second) * (DCCharge_[dc.first]));
+    // std::clog << DCName_[dc.first]
     //      << ": Total initial charge so far = " << totcharge << endl;
-    it++;
   }
   if (abs(totcharge) > 1.0e-9) {
     throw DataException("ChemicalSystem", "parseSolutionComp",
@@ -1142,12 +1136,10 @@ void ChemicalSystem::parseGasComp(const json::iterator cdi) {
   // Make sure they have charge balance
 
   double totcharge = 0.0;
-  map<int, double>::iterator it = initialGasComposition_.begin();
-  while (it != initialGasComposition_.end()) {
-    totcharge += ((it->second) * (DCCharge_[it->first]));
-    // std::clog << DCName_[it->first]
+  for (const auto &dc : initialGasComposition_) {
+    totcharge += ((dc.second) * (DCCharge_[dc.first]));
+    // std::clog << DCName_[dc.first]
     //      << ": Total initial charge so far = " << totcharge << endl;
-    it++;
   }
   if (abs(totcharge) > 1.0e-9) {
     throw DataException("ChemicalSystem", "parseGasComp",
@@ -1155,13 +1147,11 @@ void ChemicalSystem::parseGasComp(const json::iterator cdi) {
   }
 
   totcharge = 0.0;
-  it = fixedGasComposition_.begin();
-  while (it != fixedGasComposition_.end()) {
-    totcharge += ((it->second) * (DCCharge_[it->first]));
-    // std::clog << DCName_[it->first] << ": Total fixed charge so far = " <<
+  for (const auto &dc : fixedGasComposition_) {
+    totcharge += ((dc.second) * (DCCharge_[dc.first]));
+    // std::clog << DCName_[dc.first] << ": Total fixed charge so far = " <<
     // totcharge
     //      << endl;
-    it++;
   }
   if (abs(totcharge) > 1.0e-9) {
     throw DataException("ChemicalSystem", "parseGasComp",
@@ -1169,13 +1159,11 @@ void ChemicalSystem::parseGasComp(const json::iterator cdi) {
   }
 
   totcharge = 0.0;
-  it = attackGasComposition_.begin();
-  while (it != attackGasComposition_.end()) {
-    totcharge += ((it->second) * (DCCharge_[it->first]));
-    // std::clog << DCName_[it->first] << ": Total fixed charge so far = " <<
+  for (const auto &dc : attackGasComposition_) {
+    totcharge += ((dc.second) * (DCCharge_[dc.first]));
+    // std::clog << DCName_[dc.first] << ": Total fixed charge so far = " <<
     // totcharge
     //      << endl;
-    it++;
   }
   if (abs(totcharge) > 1.0e-9) {
     throw DataException("ChemicalSystem", "parseGasComp",
@@ -4199,19 +4187,16 @@ void ChemicalSystem::initColorMap(void) {
   colorN_["DAMAGE"].rgb.push_back(255);
   colorN_["DAMAGE"].gray = 255;
 
-  map<string, elemColor>::iterator it = colorN_.begin();
-
-  while (it != colorN_.end()) {
-    // std::clog << "   " << it->first << " red = " << (it->second).rgb[0] <<
+  for (auto &phase : colorN_) {
+    // std::clog << "   " << phase.first << " red = " << (phase.second).rgb[0] <<
     // endl; std::clog.flush();
-    (it->second)
-        .rgbf.push_back(static_cast<float>((it->second).rgb[0]) / 255.0);
-    (it->second)
-        .rgbf.push_back(static_cast<float>((it->second).rgb[1]) / 255.0);
-    (it->second)
-        .rgbf.push_back(static_cast<float>((it->second).rgb[2]) / 255.0);
-    (it->second).grayf = static_cast<float>((it->second).gray) / 255.0;
-    ++it;
+    (phase.second)
+        .rgbf.push_back(static_cast<float>((phase.second).rgb[0]) / 255.0);
+    (phase.second)
+        .rgbf.push_back(static_cast<float>((phase.second).rgb[1]) / 255.0);
+    (phase.second)
+        .rgbf.push_back(static_cast<float>((phase.second).rgb[2]) / 255.0);
+    (phase.second).grayf = static_cast<float>((phase.second).gray) / 255.0;
   }
 
   // std::clog << "Made it past iterator" << endl;
@@ -4410,33 +4395,29 @@ void ChemicalSystem::writeSatElectrolyteGasConditions(void) {
     std::clog << "   - hydration starts with a given electrolyte composition :"
               << endl;
     std::clog << "      condition - initial" << endl;
-    map<int, double>::iterator it = initialSolutionComposition_.begin();
-    while (it != initialSolutionComposition_.end()) {
-      DCId = it->first;
+    for (const auto &dc : initialSolutionComposition_) {
+      DCId = dc.first;
       if (DCId != waterDCId_) {
-        DCconc = it->second;
+        DCconc = dc.second;
         std::clog << "        DCId = " << std::setw(3) << std::right << DCId
                   << "   DCName = " << std::setw(15) << std::left
                   << DCName_[DCId] << "   DCconc = " << DCconc << " mol/kgw"
                   << endl;
       }
-      it++;
     }
 
     // JWB: 2025 December 22
     // Any dissolved species can be initial or fixed, but not both. So any
     // species designated as fixed is automatically included in initial
-    it = fixedSolutionComposition_.begin();
-    while (it != fixedSolutionComposition_.end()) {
-      DCId = it->first;
+    for (const auto &dc : fixedSolutionComposition_) {
+      DCId = dc.first;
       if (DCId != waterDCId_) {
-        DCconc = it->second;
+        DCconc = dc.second;
         std::clog << "        DCId = " << std::setw(3) << std::right << DCId
                   << "   DCName = " << std::setw(15) << std::left
                   << DCName_[DCId] << "   DCconc = " << DCconc << " mol/kgw"
                   << endl;
       }
-      it++;
     }
   }
 
@@ -4445,17 +4426,15 @@ void ChemicalSystem::writeSatElectrolyteGasConditions(void) {
         << "   - during hydration the electrolyte has a fixed composition :"
         << endl;
     std::clog << "      condition - fixed" << endl;
-    map<int, double>::iterator it = fixedSolutionComposition_.begin();
-    while (it != fixedSolutionComposition_.end()) {
-      DCId = it->first;
+    for (const auto &dc : fixedSolutionComposition_) {
+      DCId = dc.first;
       if (DCId != waterDCId_) {
-        DCconc = it->second;
+        DCconc = dc.second;
         std::clog << "        DCId = " << std::setw(3) << std::right << DCId
                   << "   DCName = " << std::setw(15) << std::left
                   << DCName_[DCId] << "   DCconc = " << DCconc << " mol/kgw"
                   << endl;
       }
-      it++;
     }
   }
   if (!fixed && !initial) {
@@ -4470,16 +4449,14 @@ void ChemicalSystem::writeSatElectrolyteGasConditions(void) {
                  "solution composition being :"
               << endl;
     std::clog << "      condition - attack" << endl;
-    map<int, double>::iterator it = attackSolutionComposition_.begin();
-    while (it != attackSolutionComposition_.end()) {
-      DCId = it->first;
+    for (const auto &dc : attackSolutionComposition_) {
+      DCId = dc.first;
       if (DCId != waterDCId_) {
-        DCconc = it->second;
+        DCconc = dc.second;
         std::clog << "        DCId = " << DCId
                   << "   DCName = " << DCName_[DCId] << "   DCconc = " << DCconc
                   << " mol/kgw" << endl;
       }
-      it++;
     }
   }
 
@@ -4495,13 +4472,11 @@ void ChemicalSystem::writeSatElectrolyteGasConditions(void) {
                  "composition :"
               << endl;
     std::clog << "      gas - initial" << endl;
-    map<int, double>::iterator it = initialGasComposition_.begin();
-    while (it != initialGasComposition_.end()) {
-      DCId = it->first;
-      DCmoles = it->second;
+    for (const auto &dc : initialGasComposition_) {
+      DCId = dc.first;
+      DCmoles = dc.second;
       std::clog << "        DCId = " << DCId << "   DCName = " << DCName_[DCId]
                 << "   DCmoles = " << DCmoles << " mol" << endl;
-      it++;
     }
   }
   if (fixed) {
@@ -4509,13 +4484,11 @@ void ChemicalSystem::writeSatElectrolyteGasConditions(void) {
                  "composition :"
               << endl;
     std::clog << "      gas - fixed" << endl;
-    map<int, double>::iterator it = fixedGasComposition_.begin();
-    while (it != fixedGasComposition_.end()) {
-      DCId = it->first;
-      DCmoles = it->second;
+    for (const auto &dc : fixedGasComposition_) {
+      DCId = dc.first;
+      DCmoles = dc.second;
       std::clog << "        DCId = " << DCId << "   DCName = " << DCName_[DCId]
                 << "   DCmoles = " << DCmoles << " mol" << endl;
-      it++;
     }
   }
   if (!fixed && !initial) {
@@ -4527,16 +4500,14 @@ void ChemicalSystem::writeSatElectrolyteGasConditions(void) {
            "composition being :"
         << endl;
     std::clog << "      condition - attack" << endl;
-    map<int, double>::iterator it = attackGasComposition_.begin();
-    while (it != attackGasComposition_.end()) {
-      DCId = it->first;
+    for (const auto &dc : attackGasComposition_) {
+      DCId = dc.first;
       if (DCId != waterDCId_) {
-        DCconc = it->second;
+        DCconc = dc.second;
         std::clog << "        DCId = " << DCId
                   << "   DCName = " << DCName_[DCId] << "   DCconc = " << DCconc
                   << " mol/kgw" << endl;
       }
-      it++;
     }
   }
 
@@ -4728,11 +4699,10 @@ void ChemicalSystem::setElectrolyteComposition(bool doAttack) {
               << doAttack << " / " << waterMass << endl;
 
     if (attackSolutionComposition_.size() > 0) {
-      map<int, double>::iterator it = attackSolutionComposition_.begin();
-      while (it != attackSolutionComposition_.end()) {
-        DCId = it->first;
+      for (const auto &dc : attackSolutionComposition_) {
+        DCId = dc.first;
         if (DCId != waterDCId_) {
-          DCconc = it->second;
+          DCconc = dc.second;
           DCMoles_[DCId] = DCconc * waterMass;
         }
         std::clog
@@ -4740,7 +4710,6 @@ void ChemicalSystem::setElectrolyteComposition(bool doAttack) {
                "waterMass/DCconc/DCMoles_/DCId/DCName : "
             << waterMass << " / " << DCconc << " / " << DCMoles_[DCId] << " / "
             << DCId << " / " << DCName_[DCId] << endl;
-        it++;
       }
     } else {
       std::clog << endl
@@ -4752,11 +4721,10 @@ void ChemicalSystem::setElectrolyteComposition(bool doAttack) {
       exit(0);
     }
   } else if (fixedSolutionComposition_.size() > 0) {
-    map<int, double>::iterator it = fixedSolutionComposition_.begin();
-    while (it != fixedSolutionComposition_.end()) {
-      DCId = it->first;
+    for (const auto &dc : fixedSolutionComposition_) {
+      DCId = dc.first;
       if (DCId != waterDCId_) {
-        DCconc = it->second;
+        DCconc = dc.second;
         double targetDCMoles = DCconc * waterMass;
         double currentDCMoles = DCMoles_[DCId];
         double deltaDCMoles = targetDCMoles - currentDCMoles;
@@ -4807,7 +4775,6 @@ void ChemicalSystem::setElectrolyteComposition(bool doAttack) {
                   << " / " << deltaDCMoles << " / " << DCId << " / "
                   << DCName_[DCId] << endl;
       }
-      it++;
     }
   }
 }
@@ -4835,11 +4802,10 @@ void ChemicalSystem::setInitialElectrolyteComposition(void) {
             << "  &   waterMass = " << waterMass
             << "  &   minConc = " << minConc << " mol/kg" << endl;
   if (initialSolutionComposition_.size() > 0) {
-    map<int, double>::iterator it = initialSolutionComposition_.begin();
-    while (it != initialSolutionComposition_.end()) {
-      DCId = it->first;
+    for (auto &dc : initialSolutionComposition_) {
+      DCId = dc.first;
       if (DCId != waterDCId_) {
-        DCconc = it->second;
+        DCconc = dc.second;
         if (DCconc > 0.0 && DCconc < minConc) {
           std::clog << "    WARNING: " << DCName_[DCId]
                     << " concentration " << DCconc
@@ -4851,7 +4817,7 @@ void ChemicalSystem::setInitialElectrolyteComposition(void) {
               << " mol/kg";
           overrideMessages.push_back(msg.str());
           DCconc = minConc;
-          it->second = minConc; // Update the stored value too
+          dc.second = minConc; // Update the stored value too
         }
         DCMoles_[DCId] = DCconc * waterMass;
         std::clog << "    DCId = " << std::setw(3) << std::right << DCId
@@ -4859,7 +4825,6 @@ void ChemicalSystem::setInitialElectrolyteComposition(void) {
                   << " :  conc = " << DCconc
                   << "   DCMoles_ = " << DCMoles_[DCId] << endl;
       }
-      it++;
     }
   }
   std::clog << endl
@@ -4869,11 +4834,10 @@ void ChemicalSystem::setInitialElectrolyteComposition(void) {
             << " :  waterMoles = " << waterMoles
             << "  &   waterMass = " << waterMass << endl;
   if (fixedSolutionComposition_.size() > 0) {
-    map<int, double>::iterator it = fixedSolutionComposition_.begin();
-    while (it != fixedSolutionComposition_.end()) {
-      DCId = it->first;
+    for (auto &dc : fixedSolutionComposition_) {
+      DCId = dc.first;
       if (DCId != waterDCId_) {
-        DCconc = it->second;
+        DCconc = dc.second;
         if (DCconc > 0.0 && DCconc < minConc) {
           std::clog << "    WARNING: " << DCName_[DCId]
                     << " (fixed) concentration " << DCconc
@@ -4884,7 +4848,7 @@ void ChemicalSystem::setInitialElectrolyteComposition(void) {
               << " mol/kg";
           overrideMessages.push_back(msg.str());
           DCconc = minConc;
-          it->second = minConc;
+          dc.second = minConc;
         }
         DCMoles_[DCId] = DCconc * waterMass;
         std::clog << "    DCId = " << std::setw(3) << std::right << DCId
@@ -4892,7 +4856,6 @@ void ChemicalSystem::setInitialElectrolyteComposition(void) {
                   << " :  conc = " << DCconc
                   << "   DCMoles_ = " << DCMoles_[DCId] << endl;
       }
-      it++;
     }
   }
 
@@ -4954,25 +4917,21 @@ void ChemicalSystem::setGasComposition(bool doAttack) {
 
   if (doAttack) {
     if (attackGasComposition_.size() > 0) {
-      map<int, double>::iterator it = attackGasComposition_.begin();
-      while (it != attackGasComposition_.end()) {
-        DCId = it->first;
-        DCmoles = it->second;
+      for (const auto &dc : attackGasComposition_) {
+        DCId = dc.first;
+        DCmoles = dc.second;
         DCMoles_[DCId] = DCmoles;
         std::clog << "        ChemicalSystem::setGasComposition attack - "
                      "DCMoles_/DCId/DCName : "
                   << DCMoles_[DCId] << " / " << DCId << " / " << DCName_[DCId]
                   << endl;
-        it++;
       }
     }
   } else if (fixedGasComposition_.size() > 0) {
-    map<int, double>::iterator it = fixedGasComposition_.begin();
-    while (it != fixedGasComposition_.end()) {
-      DCId = it->first;
-      DCmoles = it->second;
+    for (const auto &dc : fixedGasComposition_) {
+      DCId = dc.first;
+      DCmoles = dc.second;
       DCMoles_[DCId] = DCmoles;
-      it++;
     }
   }
 }
@@ -4982,20 +4941,16 @@ void ChemicalSystem::setInitialGasComposition(void) {
   double DCmoles; // mole units
 
   if (initialGasComposition_.size() > 0) {
-    map<int, double>::iterator it = initialGasComposition_.begin();
-    while (it != initialGasComposition_.end()) {
-      DCId = it->first;
-      DCmoles = it->second;
+    for (const auto &dc : initialGasComposition_) {
+      DCId = dc.first;
+      DCmoles = dc.second;
       DCMoles_[DCId] = DCmoles;
-      it++;
     }
   } else if (fixedGasComposition_.size() > 0) {
-    map<int, double>::iterator it = fixedGasComposition_.begin();
-    while (it != fixedGasComposition_.end()) {
-      DCId = it->first;
-      DCmoles = it->second;
+    for (const auto &dc : fixedGasComposition_) {
+      DCId = dc.first;
+      DCmoles = dc.second;
       DCMoles_[DCId] = DCmoles;
-      it++;
     }
   }
 }
@@ -5178,13 +5133,12 @@ std::vector<float> ChemicalSystem::getRGBf(int pid) {
                  "3.0.0: "
               << endl;
     int i = 0;
-    for (std::map<std::string, elemColor>::iterator pp = colorN_.begin();
-         pp != colorN_.end(); pp++) {
+    for (const auto &phase : colorN_) {
       std::clog << "   " << std::setw(3) << i << " : " << std::setw(15)
-                << std::left << pp->first << std::setw(5) << std::right
-                << "rgb:" << std::setw(5) << pp->second.rgb[0] << std::setw(5)
-                << pp->second.rgb[1] << std::setw(5) << pp->second.rgb[2]
-                << std::setw(10) << "gray:" << std::setw(5) << pp->second.gray
+                << std::left << phase.first << std::setw(5) << std::right
+                << "rgb:" << std::setw(5) << phase.second.rgb[0] << std::setw(5)
+                << phase.second.rgb[1] << std::setw(5) << phase.second.rgb[2]
+                << std::setw(10) << "gray:" << std::setw(5) << phase.second.gray
                 << endl;
       i++;
     }
@@ -5226,13 +5180,12 @@ std::vector<int> ChemicalSystem::getRGB(int pid) {
                  "3.0.0: "
               << endl;
     int i = 0;
-    for (std::map<std::string, elemColor>::iterator pp = colorN_.begin();
-         pp != colorN_.end(); pp++) {
+    for (const auto &phase : colorN_) {
       std::clog << "   " << std::setw(3) << i << " : " << std::setw(15)
-                << std::left << pp->first << std::setw(5) << std::right
-                << "rgb:" << std::setw(5) << pp->second.rgb[0] << std::setw(5)
-                << pp->second.rgb[1] << std::setw(5) << pp->second.rgb[2]
-                << std::setw(10) << "gray:" << std::setw(5) << pp->second.gray
+                << std::left << phase.first << std::setw(5) << std::right
+                << "rgb:" << std::setw(5) << phase.second.rgb[0] << std::setw(5)
+                << phase.second.rgb[1] << std::setw(5) << phase.second.rgb[2]
+                << std::setw(10) << "gray:" << std::setw(5) << phase.second.gray
                 << endl;
       i++;
     }

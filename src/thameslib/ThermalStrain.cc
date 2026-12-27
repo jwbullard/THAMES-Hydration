@@ -3035,11 +3035,10 @@ void ThermalStrain::calc(int cyc, double time, std::vector<int> *p_vectPhId,
     std::clog.flush();
 #endif
 
-    for (map<int, vector<int>>::iterator it = exp_.begin(); it != exp_.end();
-         it++) {
+    for (const auto &site : exp_) {
       localgg_ = 0.0;
-      expindex = it->first;
-      expcor = it->second;
+      expindex = site.first;
+      expcor = site.second;
       xlo = expcor[0] - halfbox;
       xhi = expcor[0] + halfbox;
       ylo = expcor[1] - halfbox;

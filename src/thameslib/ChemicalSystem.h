@@ -7247,8 +7247,8 @@ public:
   std::vector<std::string> getDefaultMicroPhNames(void) {
     std::vector<std::string> vect;
 
-    for (auto it = colorN_.begin(); it != colorN_.end(); ++it)
-      vect.push_back(it->first);
+    for (const auto &phase : colorN_)
+      vect.push_back(phase.first);
 
     return vect;
   }

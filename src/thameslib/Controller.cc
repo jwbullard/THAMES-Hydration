@@ -2237,10 +2237,9 @@ void Controller::doCycle(double elemTimeInterval) {
         int expindex;
         int maxExpInd = -1, minExpInd = -1;
         vector<double> expanval;
-        for (map<int, vector<double>>::iterator it = expansion.begin();
-             it != expansion.end(); it++) {
-          expindex = it->first;
-          expanval = it->second;
+        for (const auto &site : expansion) {
+          expindex = site.first;
+          expanval = site.second;
           if (expanval[0] > maxExpVal) {
             maxExpVal = expanval[0];
             maxExpInd = expindex;
@@ -2350,11 +2349,10 @@ void Controller::doCycle(double elemTimeInterval) {
         vector<double> expanval;
         vector<int> expcoordin;
 
-        for (map<int, vector<double>>::iterator it = expansion.begin();
-             it != expansion.end(); it++) {
+        for (const auto &site : expansion) {
 
-          expindex = it->first;
-          expanval = it->second;
+          expindex = site.first;
+          expanval = site.second;
           // vector<int> expcoordin = lattice_->getExpansionCoordin(expindex);
           expcoordin = lattice_->getSite(expindex)->getXYZ();
           thermalstr_->setEigen(expindex, expanval[0], expanval[1], expanval[2],
