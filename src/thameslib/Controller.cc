@@ -58,7 +58,7 @@ Controller::Controller(Lattice *msh, KineticController *kc, ChemicalSystem *cs,
   // actual thermodynamic driving forces rather than assuming SI ≈ 0.
   std::clog << "Controller: Running pre-equilibration GEMS calculation..." << endl;
   try {
-    cs->calculateSI(0, 0.0);  // cyc=0, time=0.0 for pre-equilibration
+    cs->calculateSolutionSI(ICTHRESH);
 
     // Pass the SI values to the KineticController
     std::vector<double> initialSI = cs->getMicroPhaseSI();
@@ -1134,7 +1134,7 @@ void Controller::doCycle(double elemTimeInterval) {
 
   chemSys_->setInitialElectrolyteComposition();
   chemSys_->setInitialGasComposition();
-  chemSys_->calculateSI(0, 0.0);
+  chemSys_->calculateSolutionSI(ICTHRESH);
 
   bool writeICsDCs = true;
   if (writeICsDCs)
@@ -2727,8 +2727,11 @@ int Controller::calculateState(double &currTime, double dt, bool isFirst,
         std::clog.flush();
       }
     } catch (GEMException gex) {
-      gex.printException();
-      exit(1);
+      // doCycle writes the last microstructure and passes this on to main(),
+      // which records the reason in run_metadata.json
+      std::clog << "  Controller::calculateState - GEMS cannot continue at "
+                << "cyc = " << cyc << " , time = " << currTime << " h" << endl;
+      throw;
     }
 
     ///

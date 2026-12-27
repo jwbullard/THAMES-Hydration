@@ -6392,13 +6392,29 @@ public:
   //                    bool isFirst, int cyc);
 
   /**
-  @brief Calculate the saturation indices of all microPhases in the system.
+  @brief Set the saturation index of every solid microphase from the most
+  recent GEMS solve.
 
-  @param cyc is the cycle number for the main controller loop (iteration over
-  time)
-  @param time is the simulated time associated with this state [hours]
+  Each index is the mean over the microphase's GEMS phases of 10^Ph_SatInd.
+  calculateState calls this after every successful solve.
   */
-  void calculateSI(int cyc, double time);
+  void updateMicroPhaseSI(void);
+
+  /**
+  @brief Equilibrate the solution alone, with every solid frozen, and take the
+  saturation indices from that.
+
+  Used for the starting solution, before the first call to calculateState, and
+  after a solution held at fixed or attack concentrations has been refilled.
+  All other cycles take their indices from the main solve.
+
+  @param minICMoles is the least amount of each element the solution is given
+  [mol]. The starting solution lacks some elements altogether and needs
+  ICTHRESH; otherwise use 0, because a floor inflates the index of any phase
+  containing a scarce element. If GEMS cannot solve, the amount is raised
+  tenfold at a time up to limitICTHRESH, after which a GEMException is thrown.
+  */
+  void calculateSolutionSI(double minICMoles);
 
   /**
   @brief Check for chemical composition requirements on

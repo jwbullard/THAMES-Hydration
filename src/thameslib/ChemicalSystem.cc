@@ -3212,7 +3212,39 @@ int ChemicalSystem::calculateState(double time, bool isFirst = false,
               << " < " << microVolume_ << endl;
   }
 
-  calculateSI(cyc, time);
+  ///
+  /// The saturation indices come from the solve just done. GEMS gives one for
+  /// every phase, present or not, from the element chemical potentials, so a
+  /// kinetically controlled phase held at its amount shows its true
+  /// supersaturation. (Before 6.0.5 every run did a second solve for this after
+  /// raising each scarce dissolved element to ICTHRESH, which inflated the
+  /// index of any phase containing it.)
+  ///
+
+  updateMicroPhaseSI();
+
+  ///
+  /// The exception is a solution held at fixed or attack concentrations. Its
+  /// reservoir refills after the products have precipitated, and the phases
+  /// then sit in the refilled solution, so that is the one to equilibrate and
+  /// take the indices from. Using the solve above instead makes a held
+  /// solution look depleted, which speeds up dissolution and depletes it more.
+  ///
+
+  if (cyc > 0) {
+    bool doAttackNow = (time >= beginAttackTime_) ? true : false;
+    setElectrolyteComposition(doAttackNow);
+    setGasComposition(doAttackNow);
+    if (doAttackNow || fixedSolutionComposition_.size() > 0 ||
+        fixedGasComposition_.size() > 0) {
+      calculateSolutionSI(0.0);
+    }
+  }
+
+  // Everything in ICMoles_ has been used; the next cycle starts from zero
+  for (int i = 0; i < numICs_; i++) {
+    ICMoles_[i] = 0.0;
+  }
 
   if (verbose_) {
     std::clog << "Leaving ChemicalSystem::calculateState now" << endl;
@@ -3222,9 +3254,20 @@ int ChemicalSystem::calculateState(double time, bool isFirst = false,
   return timesGEMFailed_;
 }
 
-void ChemicalSystem::calculateSI(int cyc, double time) {
+void ChemicalSystem::updateMicroPhaseSI(void) {
+  for (int i = FIRST_SOLID; i < numMicroPhases_; ++i) {
+    double aveSI = 0.0;
+    const int size = microPhaseMembers_[i].size();
+    for (int j = 0; j < size; ++j) {
+      aveSI += pow(10, node_->Ph_SatInd(microPhaseMembers_[i][j]));
+    }
+    microPhaseSI_[i] = aveSI / size;
+  }
+}
 
-  double thr = ICTHRESH;
+void ChemicalSystem::calculateSolutionSI(double minICMoles) {
+
+  double thr = minICMoles;
 
   string msg;
   vector<double> ICMoles;
@@ -3237,25 +3280,6 @@ void ChemicalSystem::calculateSI(int cyc, double time) {
 
   ICMoles.clear();
   ICMoles.resize(numICs_, 0.0);
-
-  // if (cyc == 0) {
-  //   std::clog << endl << "  ChemicalSystem::calculateSI - cyc = 0 -
-  //   DCMoles_:" << endl; std::clog << "    i ... :
-  //   DCClassCode_/DCMoles_/DCLowerLimit_/DCUpperLimit_/DCName_ "
-  //        << endl;
-  // }
-
-  // std::clog << "      ChemicalSystem::calculateSI - ini - cyc = " << cyc
-  //      << " : time = " << time << "   beginAttackTime_ = " <<
-  //      beginAttackTime_
-  //      << endl;
-
-  // Check and set chemical conditions on electrolyte and gas phase
-  if (cyc > 0) {
-    bool doAttack = (time >= beginAttackTime_) ? true : false;
-    setElectrolyteComposition(doAttack);
-    setGasComposition(doAttack);
-  }
 
   for (int i = 0; i < numDCs_; i++) {
     locDCLowerLimit.push_back(DCLowerLimit_[i]);
@@ -3276,16 +3300,9 @@ void ChemicalSystem::calculateSI(int cyc, double time) {
       DCLowerLimit_[i] = 0.0;
       DCUpperLimit_[i] = 1.0e6;
     }
-    // if (cyc == 0)
-    //   std::clog << "    i = " << std::setw(3) << std::right << i << "  :  "
-    //        << DCClassCode_[i] << " / " << DCMoles_[i] << " / " <<
-    //        DCLowerLimit_[i] << " / "
-    //        << DCUpperLimit_[i] << " / " << DCName_[i]  << endl;
   }
 
-  // All ICMoles_, excepting ICMoles_[numICs_- 1] (electric charge),
-  // must be greater than thr (initial: thr = ICTHRESH = 1.0e-9)
-  // ICMoles_[numICs1] = 0.0; // numICs1 = numICs_ - 1;
+  // Neutralize the solution, and give every element at least thr moles
   ICMoles_[numICs1] = -ICMoles[numICs1];
   for (i = 0; i < numICs1; i++) {
     if (ICMoles[i] < thr) // ICTHRESH)
@@ -3293,9 +3310,6 @@ void ChemicalSystem::calculateSI(int cyc, double time) {
   }
 
   while (nodeStatus_ == ERR_GEM_AIA) {
-    // std::clog << endl << ">>>>> test ICs for cyc = " << cyc << "  :" << endl;
-    // writeICMoles();
-
     nodeStatus_ = NEED_GEM_AIA;
 
     node_->GEM_from_MT(nodeHandle_, nodeStatus_, T_, P_, Vs_, Ms_, ICMoles_,
@@ -3307,33 +3321,33 @@ void ChemicalSystem::calculateSI(int cyc, double time) {
       bool dothrow = false;
       if (verbose_) {
         cerr << endl
-             << "  ChemicalSystem::calculateSI - GEM_run ERROR: nodeStatus_ = "
+             << "  ChemicalSystem::calculateSolutionSI - GEM_run ERROR: nodeStatus_ = "
              << nodeStatus_ << endl;
       }
       switch (nodeStatus_) {
       case NEED_GEM_AIA:
-        msg = "    ChemicalSystem::calculateSI : Need GEM calc with auto"
+        msg = "    ChemicalSystem::calculateSolutionSI : Need GEM calc with auto"
               " initial approx (AIA) - NEED_GEM_AIA";
         cerr << msg << endl;
         dothrow = false;
         break;
       case BAD_GEM_AIA:
         timesGEMWarned_++;
-        std::clog << "      ChemicalSystem::calculateSI :"
+        std::clog << "      ChemicalSystem::calculateSolutionSI :"
                      " GEM_run OK (BAD_GEM_AIA)  ->  nodeStatus_ "
                   << nodeStatus_ << " (timesGEMWarned_ = " << timesGEMWarned_
                   << ")" << endl;
 
         if (verbose_) {
           msg =
-              "    ChemicalSystem::calculateSI - Untrustworthy result with auto"
+              "    ChemicalSystem::calculateSolutionSI - Untrustworthy result with auto"
               " initial approx (AIA) - BAD_GEM_AIA";
           cerr << msg << endl;
         }
         dothrow = false;
         break;
       case ERR_GEM_AIA:
-        msg = "      ChemicalSystem::calculateSI - GEM_run failed result with "
+        msg = "      ChemicalSystem::calculateSolutionSI - GEM_run failed result with "
               "auto initial "
               "approx (AIA) - ERR_GEM_AIA";
         std::clog << msg << " => nodeStatus_ = " << nodeStatus_ << endl;
@@ -3345,20 +3359,20 @@ void ChemicalSystem::calculateSI(int cyc, double time) {
         dothrow = true; // false;
         break;
       case NEED_GEM_SIA:
-        msg = "    ChemicalSystem::calculateSI - Need GEM calc with smart"
+        msg = "    ChemicalSystem::calculateSolutionSI - Need GEM calc with smart"
               "initial approx (SIA) - NEED_GEM_SIA";
         std::clog << endl << msg << endl;
         cerr << msg << endl;
         dothrow = false;
         break;
       case BAD_GEM_SIA:
-        msg = "    ChemicalSystem::calculateSI - Untrustworthy result "
+        msg = "    ChemicalSystem::calculateSolutionSI - Untrustworthy result "
               "with smart initial approx (SIA) - BAD_GEM_SIA";
         cerr << msg << endl;
         dothrow = false;
         break;
       case ERR_GEM_SIA:
-        msg = "    ChemicalSystem::calculateSI - GEM_run failed result with "
+        msg = "    ChemicalSystem::calculateSolutionSI - GEM_run failed result with "
               "smart "
               "initial approx (SIA)";
         cerr << msg << ", GEMS failed - ERR_GEM_SIA" << endl;
@@ -3367,34 +3381,31 @@ void ChemicalSystem::calculateSI(int cyc, double time) {
         dothrow = true;
         break;
       case T_ERROR_GEM:
-        msg = "    ChemicalSystem::calculateSI - Terminal GEM error;"
+        msg = "    ChemicalSystem::calculateSolutionSI - Terminal GEM error;"
               "need restart - T_ERROR_GEM";
         cerr << msg << endl;
         dothrow = true;
         break;
       case NO_GEM_SOLVER:
-        msg = "    ChemicalSystem::calculateSI - No GEM recalculation needed"
+        msg = "    ChemicalSystem::calculateSolutionSI - No GEM recalculation needed"
               "for node - NO_GEM_SOLVER";
         cerr << msg << endl;
         dothrow = false;
         break;
       }
       if (dothrow) {
-        // std::clog << "    ChemicalSystem::calculateSI -"
+        // std::clog << "    ChemicalSystem::calculateSolutionSI -"
         //      << " : GEM_run error -> dothrow -> nodeStatus_ = "
         //      << nodeStatus_ << endl;
         // std::clog << endl << msg << endl;
 
-        thr = 10 * thr;
-        // std::clog << "    ChemicalSystem::calculateSI - cyc = " << cyc
-        //      << " - change thr (i.e. ICTHRESH) to "
-        //      << setprecision(3) << thr << setprecision(15) << endl;
+        thr = std::max(10.0 * thr, 1.0e-12);
         if (thr > limitICTHRESH) { // 1.0e-3
           std::clog << endl
-                    << "      ChemicalSystem::calculateSI - cyc = " << cyc
+                    << "      ChemicalSystem::calculateSolutionSI"
                     << " - exit for thr (i.e. ICTHRESH limit) = "
                     << setprecision(3) << thr << setprecision(15) << endl;
-          throw GEMException("ChemicalSystem", "calculateSI", msg);
+          throw GEMException("ChemicalSystem", "calculateSolutionSI", msg);
         }
 
         // all ICMoles, including charge, do not change
@@ -3404,7 +3415,7 @@ void ChemicalSystem::calculateSI(int cyc, double time) {
         }
       }
     } else {
-      std::clog << "      ChemicalSystem::calculateSI - end - cyc = " << cyc
+      std::clog << "      ChemicalSystem::calculateSolutionSI - end"
                 << " : GEM_run OK  ->  nodeStatus_ = " << nodeStatus_
                 << " for thr (i.e. ICTHRESH) = " << setprecision(3) << thr
                 << setprecision(15) << endl;
@@ -3412,43 +3423,7 @@ void ChemicalSystem::calculateSI(int cyc, double time) {
 
   } // while
 
-  // double moles = 0.0;
-  // double totMoles = 0.0;
-  double aveSI = 0.0;
-  int size;
-
-  // std::clog << "    ChemicalSystem::calculateSI - cyc = " << cyc
-  //      << " - from GEM phases (to use for next cycle)" // :"
-  //      << endl;
-  int phId;
-  for (int i = FIRST_SOLID; i < numMicroPhases_; ++i) {
-    // totMoles = 0.0;
-    aveSI = 0.0;
-    size = microPhaseMembers_[i].size();
-    // std::clog << endl << "      mPhId/mPhName/size = " << i
-    //      << " / " << std::setw(15) << std::left << microPhaseName_[i]
-    //      << " / " << std::setw(3) << std::right << size << " : " << endl;
-
-    for (int j = 0; j < size; ++j) {
-      phId = microPhaseMembers_[i][j]; // microPhasePhMembers[i];
-      // moles = node_->Ph_Mole(phId);
-      // std::clog << "          phId/Ph_SatInd/GEMPhaseName/moles = " << phId
-      // << " /
-      // "
-      //      << node_->Ph_SatInd(phId)  << " / " << GEMPhaseName_[phId] << " /
-      //      "
-      //      << moles  << endl;
-      aveSI += pow(10, node_->Ph_SatInd(phId));
-      // totMoles += moles;
-    }
-    aveSI = aveSI / size;
-    microPhaseSI_[i] = aveSI;
-
-    // std::clog << "        mPhId/mPhName = " << std::setw(3) << std::right <<
-    // i
-    //      << " / " << std::setw(15) << std::left << microPhaseName_[i]
-    //      << " :  totMoles/aveSI = " << totMoles << " / " << aveSI << endl;
-  } // from GEM phases
+  updateMicroPhaseSI();
 
   // reset ICMoles_ to 0
   for (int i = 0; i < numICs_; i++)
@@ -4918,6 +4893,29 @@ void ChemicalSystem::setInitialElectrolyteComposition(void) {
                   << "   DCMoles_ = " << DCMoles_[DCId] << endl;
       }
       it++;
+    }
+  }
+
+  // The requested composition was checked for charge balance when it was read,
+  // but raising ions to minConc one at a time breaks it: K+ and SO4-2 at 2:1
+  // both end up at minConc. GEMS keeps whatever net charge it is given, which
+  // shifts the hydroxide, so balance it here with H+ or OH-.
+  if (!overrideMessages.empty()) {
+    double netCharge = 0.0;
+    for (const auto &dc : initialSolutionComposition_) {
+      if (dc.first != waterDCId_)
+        netCharge += dc.second * waterMass * DCCharge_[dc.first];
+    }
+    for (const auto &dc : fixedSolutionComposition_) {
+      if (dc.first != waterDCId_)
+        netCharge += dc.second * waterMass * DCCharge_[dc.first];
+    }
+    if (std::fabs(netCharge) > 1.0e-15) {
+      const int balanceId = getDCId((netCharge > 0.0) ? "OH-" : "H+");
+      DCMoles_[balanceId] += std::fabs(netCharge);
+      std::clog << "    Raised concentrations left a net charge of "
+                << netCharge << " mol; balanced with " << DCName_[balanceId]
+                << endl;
     }
   }
 

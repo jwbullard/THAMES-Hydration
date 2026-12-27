@@ -771,6 +771,9 @@ int main(int argc, char **argv) {
 
   } catch (GEMException gex) {
     gex.printException();
+    runmeta::finalize(1, "GEMS could not solve the chemistry",
+                      gex.getClassname() + "::" + gex.getFunctionname() +
+                          ": " + gex.getDescription());
     errorProgram = true;
   } catch (DataException dex) {
     dex.printException();

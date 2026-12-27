@@ -529,7 +529,7 @@ double StandardKineticModel::computeNucleationVoxels(double dt_hours) const {
   if (!nucleation_.has_value()) return 0.0;
 
   // ChemicalSystem stores S already as the linear ratio IAP/Ksp; the log10
-  // conversion from GEMS happens inside ChemicalSystem::calculateSI
+  // conversion from GEMS happens inside ChemicalSystem::updateMicroPhaseSI
   // (ChemicalSystem.cc:3244 via pow(10, Ph_SatInd(...))).
   double S = chemSys_->getMicroPhaseSI(microPhaseId_);
   if (S <= 1.0) return 0.0;
