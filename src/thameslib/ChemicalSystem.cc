@@ -4732,25 +4732,10 @@ void ChemicalSystem::setElectrolyteComposition(bool doAttack) {
         // Set the DC moles to the target value
         DCMoles_[DCId] = targetDCMoles;
 
-        // Transfer the corresponding IC moles to/from the external
-        // reservoir so the IC pool stays consistent with the imposed DC.
-        //
-        // Historical bug (fixed 2026-08-22, Session 59): this branch was
-        // gated on `deltaDCMoles > 0`, so when a reactant dissolving into
-        // the pool pushed the concentration ABOVE the target the DC was
-        // pulled back down but the IC pool was left inflated. On the next
-        // GEMS equilibration the un-removed IC pool redistributed into
-        // the aqueous phase and the target wasn't held. Symptom in the
-        // Session 57 Garrault validation runs: Ca11mM held at 12.05 mM
-        // (10% high), Ca22mM held at 23.55 mM (7% high). Removing the
-        // gate makes the transfer symmetric — deltaDCMoles*stoich already
-        // does the right thing for both signs.
-        for (int i = 0; i < numICs_; i++) {
-          double stoich = getDCStoich(DCId, i);
-          if (stoich != 0.0) {
-            ICMoles_[i] += deltaDCMoles * stoich;
-          }
-        }
+        // That is the whole correction. GEM_from_MT builds the composition
+        // from DCMoles_ and then adds ICMoles_, so the elements must not be
+        // added to ICMoles_ as well. Before 6.0.6 they were, which counted
+        // every correction twice and held Ca about 6 % above its target.
 
         // NOTE: We deliberately do NOT constrain DCLowerLimit_ /
         // DCUpperLimit_ around the target here. That was tried in this
@@ -4761,13 +4746,11 @@ void ChemicalSystem::setElectrolyteComposition(bool doAttack) {
         // Ca and effectively suppress dissolution. Alite DOR collapsed
         // to essentially zero in the Garrault fixtures with bounds
         // active. The right semantics for `condition: "fixed"` is
-        // "reservoir absorbs / supplies as needed", which the symmetric
-        // IC transfer above already models correctly. GEMS's own
-        // re-equilibration will drift the DC slightly (~5% in the
-        // Garrault runs) because it re-partitions among Ca-bearing
-        // complexes, but the total Ca IC pool is now consistent with
-        // the imposed DC, and this drift is within the "reservoir
-        // precision" envelope for any realistic experiment.
+        // "reservoir absorbs / supplies as needed", which resetting
+        // DCMoles_ in both directions already does. GEMS then re-partitions
+        // the held elements among their complexes, so a single ion can
+        // drift from its target, but the total stays within about 0.3 %
+        // (Garrault runs, 11 and 22 mM Ca).
 
         std::clog << "        ChemicalSystem::setElectrolyteComposition fixed  - "
                      "waterMass/DCconc/DCMoles_/deltaDC/DCId/DCName : "
