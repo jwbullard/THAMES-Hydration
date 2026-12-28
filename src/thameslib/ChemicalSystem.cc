@@ -2591,7 +2591,7 @@ int ChemicalSystem::calculateState(double time, bool isFirst = false,
     setElectrolyteComposition(doAttack);
   setGasComposition(doAttack);
 
-  // Enforce minimum IC amounts (ICTHRESH) on every cycle.
+  // Enforce minimum IC amounts (IC_FLOOR) on every cycle.
   // This prevents ICs from depleting to near-zero values that cause
   // numerical instability in GEMS Mass Balance Refinement (MBR).
   checkICMoles();

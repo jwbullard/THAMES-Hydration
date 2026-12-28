@@ -270,9 +270,8 @@ inline const double limitICTHRESH = 1.0e-3;
 /**
 @brief Proactive IC floor for checkICMoles() depletion recovery.
 
-ICs that drop below this floor are topped up with corresponding aqueous DCs
-(+ charge compensation). This is intentionally higher than ICTHRESH to prevent
-GEMS R-matrix degeneration caused by near-zero IC moles.
+ICs that drop below this floor are topped up with their neutral oxides. This is
+intentionally higher than ICTHRESH to prevent GEMS R-matrix degeneration caused by near-zero IC moles.
 
 WARNING: 1e-5 mol is approaching the range where added species could introduce
 noticeable artifacts in simulation results. Do NOT raise this value further.

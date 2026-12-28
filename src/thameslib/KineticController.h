@@ -531,7 +531,7 @@ public:
   `solidICAvailabilityScale` first for precipitations). This method
   does NOT re-cap; it commits whatever it is given.
 
-  IC-to-aqueous-DC mapping mirrors `ChemicalSystem::checkICMoles`
+  The IC-to-aqueous-DC mapping is `icNameToAqDCName` in KineticController.cc
   (Ca → Ca+2, C → HCO3-, S → SO4-2, ...). H and O are not mapped —
   they come from water; charge compensation via H+/OH- handles them.
   Charge accumulated during the IC transfer is compensated at the end.

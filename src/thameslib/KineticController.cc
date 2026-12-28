@@ -1204,7 +1204,7 @@ void KineticController::updateJMAKPhase(int midx, double timestep, int cyc) {
   //   1. Compute the requested moles for deltaVoxels.
   //   2. Ask solidICAvailabilityScale for the fraction of that request
   //      the aqueous representative DCs can support (Ca+2 for Ca,
-  //      HCO3- for C, etc. — same map as ChemicalSystem::checkICMoles).
+  //      HCO3- for C, etc.; see icNameToAqDCName).
   //   3. Shrink deltaVoxels by that scale.
   //   4. Place the (possibly smaller) count; commit the aqueous debit
   //      for the actual moles via commitSolidICTransfer.
@@ -1292,7 +1292,7 @@ void KineticController::updateJMAKPhase(int midx, double timestep, int cyc) {
 }
 
 namespace {
-// IC-to-aqueous-DC map — must stay in sync with
+// IC-to-aqueous-DC map. The oxidation states must agree with the table in
 // ChemicalSystem::checkICMoles. Empty return means "no aqueous
 // representative in this database"; caller falls back to charge
 // compensation via H+/OH-. H and O are unmapped (they come from

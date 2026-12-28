@@ -3345,161 +3345,68 @@ public:
   }
 
   /**
-  @brief Make sure that the IC moles are all greater than e-10
-  to ensure stability of the IPM calculation.
+  @brief Top up any independent component (IC) that is nearly used up, so that
+  the GEMS solve stays stable.
 
-  The exception is for charge, which should always be set to zero
-  for these kinds of simulations.
+  For each element except H and O, compare the moles that GEMS is free to move
+  with a floor and put the shortfall in ICMoles_, which GEM_from_MT adds to the
+  composition it builds from DCMoles_. DCMoles_ itself is not changed, because
+  raising both would count the top-up twice.
 
-  When an IC drops below ICTHRESH, we add a small amount of a simple aqueous
-  DC containing that element to maintain stoichiometric consistency between
-  ICMoles_ and DCMoles_. This prevents GEMS Mass Balance Refinement failures
-  caused by artificially boosting ICMoles_ without corresponding DC mass.
+  Each element is added as its neutral oxide (for example Al2O3, CO2 or Na2O),
+  so that no charge is added and the redox balance is kept. The floor is
+  IC_FLOOR, or only ICTHRESH if a kinetic phase holds at least IC_FLOOR of the
+  element.
 
-  After adding DCs, we compensate any charge imbalance by adding H+ or OH-.
+  @note If an element is added to the GEMS database, add its oxidation state to
+  the table below. Elements missing from the table are not topped up.
   */
   void checkICMoles(void) {
-    int i, j;
-    std::vector<double> ICMoles;
-    ICMoles.resize(numICs_, 0.0);
+    // Oxidation states assumed for the elements that are added, as they occur
+    // in cement (Fe as in ferrite, S as sulfate). They set how much oxygen
+    // comes in with each element; GEMS finds the final states itself.
+    static const std::map<std::string, int> oxidationState = {
+        {"Al", 3}, {"C", 4},  {"Ca", 2}, {"Cl", -1}, {"Fe", 3}, {"K", 1},
+        {"Mg", 2}, {"Na", 1}, {"Nit", 0}, {"S", 6},  {"Si", 4}};
 
-    // Calculate current IC moles from DC stoichiometry
-    for (j = 0; j < numDCs_; j++) {
-      for (i = 0; i < numICs_; i++) {
-        ICMoles[i] += (DCMoles_[j] - DCLowerLimit_[j]) * getDCStoich(j, i);
+    // Moles of each IC that GEMS is free to move, and moles held in kinetic
+    // phases
+    std::vector<double> freeMoles(numICs_, 0.0);
+    std::vector<double> heldMoles(numICs_, 0.0);
+    for (int j = 0; j < numDCs_; j++) {
+      for (int i = 0; i < numICs_; i++) {
+        freeMoles[i] += (DCMoles_[j] - DCLowerLimit_[j]) * getDCStoich(j, i);
+        heldMoles[i] += DCLowerLimit_[j] * getDCStoich(j, i);
       }
     }
 
-    // Track total charge added from DC additions
-    double chargeAdded = 0.0;
+    double oxygenAdded = 0.0;
+    for (int i = 0; i < numICs_; i++) {
+      ICMoles_[i] = 0.0; // discard anything left by a failed solve
+      const auto element = oxidationState.find(getICName(i));
+      if (element == oxidationState.end())
+        continue; // H, O and charge
 
-    // Check each IC (except charge) and add aqueous DC mass if depleted.
-    // Uses IC_FLOOR (1e-5) rather than ICTHRESH (1e-8) to proactively prevent
-    // GEMS R-matrix degeneration from near-zero IC moles. See global.h for
-    // warnings about not raising IC_FLOOR further.
-    for (i = 0; i < numICs_ - 1; i++) { // Skip last IC (charge)
-      if (ICMoles[i] < IC_FLOOR) {
-        double deficit = IC_FLOOR - ICMoles[i];
-
-        // Find a simple aqueous DC for this IC and add mass
-        // Map IC names to simple aqueous DCs (class code 'S')
-        std::string icName = getICName(i);
-        std::string dcName = "";
-
-        // ================================================================
-        // MAINTAINER NOTE: IC-to-DC Mapping for Depletion Recovery
-        // ================================================================
-        // If the GEMS thermodynamic database (thames-dch.dat) is modified
-        // to include NEW Independent Components (ICs), you must add a
-        // corresponding entry here mapping that IC to a simple aqueous
-        // Dependent Component (DC) from the electrolyte phase.
-        //
-        // Requirements for the mapped DC:
-        //   1. Must be an aqueous species (class code 'S' in thames-dch.dat)
-        //   2. Must contain the IC with a positive stoichiometry coefficient
-        //   3. Prefer simple ions (e.g., Fe+2) over complex species
-        //   4. The DC name must exactly match the name in thames-dch.dat
-        //
-        // Example: To add support for a new IC "Mn" (Manganese):
-        //   else if (icName == "Mn") dcName = "Mn+2";
-        //
-        // Note: Charge compensation is handled automatically after all
-        // DC additions by adding H+ or OH- as needed.
-        //
-        // If no mapping is provided, the IC will only have ICMoles_ set
-        // to ICTHRESH without corresponding DC mass, which may cause
-        // GEMS Mass Balance Refinement failures.
-        // ================================================================
-
-        // Select a simple aqueous species for each IC
-        if (icName == "Al")
-          dcName = "Al+3";
-        else if (icName == "C")
-          dcName = "HCO3-";
-        else if (icName == "Ca")
-          dcName = "Ca+2";
-        else if (icName == "Cl")
-          dcName = "Cl-";
-        else if (icName == "Fe")
-          dcName = "Fe+3"; // Fe(III); sync w/ KineticController
-        else if (icName == "K")
-          dcName = "K+";
-        else if (icName == "Mg")
-          dcName = "Mg+2";
-        else if (icName == "Na")
-          dcName = "Na+";
-        else if (icName == "Nit")
-          dcName = "N2@";
-        else if (icName == "S")
-          dcName = "SO4-2";
-        else if (icName == "Si")
-          dcName = "SiO2@";
-        // H and O are not boosted - they come from water
-
-        if (!dcName.empty()) {
-          int dcIdx = getDCId(dcName);
-          if (dcIdx >= 0 && dcIdx < numDCs_) {
-            // Get stoichiometry coefficient for this IC in the DC
-            double stoich = getDCStoich(dcIdx, i);
-            if (stoich > 0.0) {
-              // Calculate DC amount needed to provide the deficit IC moles
-              double dcAdd = deficit / stoich;
-
-              // Track charge contribution from this DC
-              double dcCharge = getDCCharge(dcIdx);
-              chargeAdded += dcAdd * dcCharge;
-
-              // Add DC mass and update ICMoles_
-              DCMoles_[dcIdx] += dcAdd;
-              ICMoles_[i] = IC_FLOOR;
-
-              std::clog << "checkICMoles: IC " << icName << " depleted to "
-                        << ICMoles[i] << " mol, adding " << dcAdd << " mol of "
-                        << dcName << " (charge=" << dcCharge << ")"
-                        << " to maintain IC_FLOOR=" << IC_FLOOR << std::endl;
-            }
-          }
-        } else {
-          // No DC mapping - just set ICMoles_ (H, O)
-          ICMoles_[i] = IC_FLOOR;
-        }
+      // An element held in a kinetic phase is not missing from the system, so
+      // it needs only enough in solution to keep GEMS stable
+      const double floor = (heldMoles[i] >= IC_FLOOR) ? ICTHRESH : IC_FLOOR;
+      if (freeMoles[i] < floor) {
+        ICMoles_[i] = floor - freeMoles[i];
+        oxygenAdded += 0.5 * element->second * ICMoles_[i];
+        std::clog << "checkICMoles: IC " << element->first << " depleted to "
+                  << freeMoles[i] << " mol, adding " << ICMoles_[i]
+                  << " mol to reach " << floor << std::endl;
       }
     }
-
-    // Compensate charge imbalance with H+ or OH-
-    // If chargeAdded > 0 (net positive), add OH- to neutralize
-    // If chargeAdded < 0 (net negative), add H+ to neutralize
-    if (std::fabs(chargeAdded) > 1.0e-15) {
-      if (chargeAdded > 0.0) {
-        // Add OH- (charge = -1) to compensate positive charge
-        int ohIdx = getDCId("OH-");
-        if (ohIdx >= 0 && ohIdx < numDCs_) {
-          double ohAdd = chargeAdded; // |charge of OH-| = 1
-          DCMoles_[ohIdx] += ohAdd;
-          std::clog << "checkICMoles: Adding " << ohAdd
-                    << " mol of OH- to compensate +" << chargeAdded
-                    << " charge from IC recovery" << std::endl;
-        }
-      } else {
-        // Add H+ (charge = +1) to compensate negative charge
-        int hIdx = getDCId("H+");
-        if (hIdx >= 0 && hIdx < numDCs_) {
-          double hAdd = -chargeAdded; // chargeAdded is negative
-          DCMoles_[hIdx] += hAdd;
-          std::clog << "checkICMoles: Adding " << hAdd
-                    << " mol of H+ to compensate " << chargeAdded
-                    << " charge from IC recovery" << std::endl;
-        }
-      }
-    }
-
-    // Charge IC is always set to zero
-    ICMoles_[numICs_ - 1] = 0.0;
-    return;
+    ICMoles_[getICId("O")] = oxygenAdded;
   }
 
   /**
-  @brief Make sure that the electric charge is zero
+  @brief Store the opposite of the system's net charge in ICMoles_, so that the
+  charge GEMS receives is zero
+
+  @note This has no effect at present: checkICMoles runs before the solve and
+  sets the stored value back to zero.
 
   */
   void compensateChargeMoles() {
