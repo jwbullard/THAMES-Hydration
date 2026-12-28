@@ -2583,8 +2583,12 @@ int ChemicalSystem::calculateState(double time, bool isFirst = false,
     DCUpperLimit_[ferriteDCId_] = DCMoles_[ferriteDCId_];
   }
 
-  // Check and set chemical conditions on electrolyte and gas phase
-  setElectrolyteComposition(doAttack);
+  // Check and set chemical conditions on electrolyte and gas phase. Fixed
+  // concentrations are not reset here, only after the solve: a reset now would
+  // take away what the dissolving phases have just released, before it can form
+  // products.
+  if (doAttack)
+    setElectrolyteComposition(doAttack);
   setGasComposition(doAttack);
 
   // Enforce minimum IC amounts (ICTHRESH) on every cycle.
@@ -4721,6 +4725,7 @@ void ChemicalSystem::setElectrolyteComposition(bool doAttack) {
       exit(0);
     }
   } else if (fixedSolutionComposition_.size() > 0) {
+    double chargeAdded = 0.0;
     for (const auto &dc : fixedSolutionComposition_) {
       DCId = dc.first;
       if (DCId != waterDCId_) {
@@ -4731,6 +4736,7 @@ void ChemicalSystem::setElectrolyteComposition(bool doAttack) {
 
         // Set the DC moles to the target value
         DCMoles_[DCId] = targetDCMoles;
+        chargeAdded += deltaDCMoles * DCCharge_[DCId];
 
         // That is the whole correction. GEM_from_MT builds the composition
         // from DCMoles_ and then adds ICMoles_, so the elements must not be
@@ -4749,7 +4755,7 @@ void ChemicalSystem::setElectrolyteComposition(bool doAttack) {
         // "reservoir absorbs / supplies as needed", which resetting
         // DCMoles_ in both directions already does. GEMS then re-partitions
         // the held elements among their complexes, so a single ion can
-        // drift from its target, but the total stays within about 0.3 %
+        // drift from its target, but the total stays within about 0.5 %
         // (Garrault runs, 11 and 22 mM Ca).
 
         std::clog << "        ChemicalSystem::setElectrolyteComposition fixed  - "
@@ -4759,6 +4765,53 @@ void ChemicalSystem::setElectrolyteComposition(bool doAttack) {
                   << DCName_[DCId] << endl;
       }
     }
+    balanceFixedReset(chargeAdded);
+  }
+}
+
+void ChemicalSystem::balanceFixedReset(double chargeAdded) {
+  if (std::fabs(chargeAdded) < 1.0e-15)
+    return;
+
+  const int hId = getDCId("H+");
+  const int ohId = getDCId("OH-");
+  const bool pHIsFixed = fixedSolutionComposition_.count(hId) > 0 ||
+                         fixedSolutionComposition_.count(ohId) > 0;
+
+  // The ions that can leave, and the charge they carry
+  vector<int> leavingDCs;
+  double available = 0.0;
+  for (int dc = 0; dc < numDCs_; dc++) {
+    if (DCClassCode_[dc] != 'S' && DCClassCode_[dc] != 'T')
+      continue; // not a dissolved species
+    if (DCCharge_[dc] * chargeAdded <= 0.0)
+      continue; // neutral, or the wrong sign
+    if (fixedSolutionComposition_.count(dc) > 0)
+      continue;
+    if (pHIsFixed && (dc == hId || dc == ohId))
+      continue;
+    leavingDCs.push_back(dc);
+    available += std::fabs(DCCharge_[dc]) * DCMoles_[dc];
+  }
+
+  // Every one of them loses the same fraction
+  const double surplus = std::fabs(chargeAdded);
+  const double fraction =
+      (available > 0.0) ? std::min(1.0, surplus / available) : 0.0;
+  for (int dc : leavingDCs)
+    DCMoles_[dc] *= (1.0 - fraction);
+
+  std::clog << "        ChemicalSystem::balanceFixedReset - "
+               "chargeAdded/fraction : "
+            << chargeAdded << " / " << fraction << endl;
+
+  const double remainder = surplus - fraction * available;
+  if (remainder > 1.0e-6 * surplus) {
+    const int balanceId = (chargeAdded > 0.0) ? ohId : hId;
+    DCMoles_[balanceId] += remainder;
+    std::clog << "        WARNING: ChemicalSystem::balanceFixedReset - too few "
+                 "ions to balance the charge; added "
+              << remainder << " mol of " << DCName_[balanceId] << endl;
   }
 }
 

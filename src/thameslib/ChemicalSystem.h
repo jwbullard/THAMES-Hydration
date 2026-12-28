@@ -6425,6 +6425,21 @@ public:
   void setElectrolyteComposition(bool attack);
 
   /**
+  @brief Remove the charge that a reset of the fixed concentrations added, as
+  an ion exchange between the pore solution and the reservoir.
+
+  Only unfixed ions of the surplus sign leave, just enough to balance the
+  charge, and each loses the same fraction of its amount. OH- and H+ take part
+  only if neither is fixed.
+
+  If those ions run out, OH- or H+ is added for the rest, with a warning in the
+  log. Left unbalanced, GEMS would make up the charge with O2@, H+ or HS-.
+
+  @param chargeAdded is the net charge that the reset added [mol]
+  */
+  void balanceFixedReset(double chargeAdded);
+
+  /**
   @brief set the chemical composition of the electrolyte
   before to start simulation
 
