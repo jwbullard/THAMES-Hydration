@@ -56,6 +56,11 @@ void finalize(int exitCode,
               const std::string &exitReason,
               const std::string &diagnostics);
 
+/// Record a warning about the reliability of this run. It is written to the
+/// sidecar as run.warning; runs without a warning have no such key. May be
+/// called before initialize().
+void setWarning(const std::string &warning);
+
 /// Compact identity string for CSV comment headers. One line, no trailing
 /// newline. Format:
 ///   # thames_backend=X.Y.Z build=abc12345 platform=darwin ui=1.0.0-alpha.2 \

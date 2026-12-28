@@ -138,6 +138,23 @@ int main(int argc, char **argv) {
     exit(1);
   }
 
+  // Sulfate attack and leaching have two known faults: the clock runs
+  // backward when the attack begins if adaptive time steps are on, and the
+  // attack solution is reset without balancing its charge. They still
+  // run, with a warning that is also kept in run_metadata.json. It goes to
+  // cerr as well because clog is redirected to thames.log. Remove this block
+  // once both are fixed (see docs/DEFERRED.md in the THAMES repository).
+  if (simtype == LEACHING || simtype == SULFATE_ATTACK) {
+    const string attackWarning =
+        "Sulfate attack and leaching simulations are not reliable in this "
+        "version of THAMES. With adaptive time steps, simulated time jumps "
+        "backward when the attack begins, and the pore solution can contain "
+        "sulfide or oxygen that should not be there.";
+    std::clog << endl << "WARNING: " << attackWarning << endl;
+    std::cerr << "WARNING: " << attackWarning << endl;
+    runmeta::setWarning(attackWarning);
+  }
+
   // Random seed for site-selection and any stochastic microstructure ops.
   // Negative required by Numerical Recipes ran3 (see RanGen::setSeed).
   // Fixed value gives reproducible runs; change to a different negative

@@ -110,6 +110,7 @@ struct Metadata {
   std::string exit_reason = "in_progress";
   int         exit_code = 0;
   std::string diagnostics;
+  std::string warning;
 
   // Output folder we own.
   std::string output_folder;
@@ -318,8 +319,11 @@ void writeSidecar() {
       << "    \"finished_utc\": \"" << jsonEscape(g.run_finished_utc) << "\",\n"
       << "    \"exit_code\": " << g.exit_code << ",\n"
       << "    \"exit_reason\": \"" << jsonEscape(g.exit_reason) << "\",\n"
-      << "    \"success\": " << ((g.exit_code == 0 && g.exit_reason != "in_progress") ? "true" : "false") << ",\n"
-      << "    \"diagnostics\": \"" << jsonEscape(g.diagnostics) << "\"\n"
+      << "    \"success\": " << ((g.exit_code == 0 && g.exit_reason != "in_progress") ? "true" : "false") << ",\n";
+  if (!g.warning.empty()) {
+    ofs << "    \"warning\": \"" << jsonEscape(g.warning) << "\",\n";
+  }
+  ofs << "    \"diagnostics\": \"" << jsonEscape(g.diagnostics) << "\"\n"
       << "  }\n"
       << "}\n";
   ofs.close();
@@ -428,6 +432,11 @@ std::string csvCommentLine() {
       << " dch_sha256=" << (g_initialized && !g.dch_sha256.empty()
                             ? g.dch_sha256.substr(0, 16) : std::string("unknown"));
   return oss.str();
+}
+
+void setWarning(const std::string &warning) {
+  g.warning = warning;
+  if (g_initialized) writeSidecar();
 }
 
 bool isInitialized() { return g_initialized; }
