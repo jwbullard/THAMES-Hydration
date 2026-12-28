@@ -388,6 +388,8 @@ void KineticController::parseMicroPhases(const json::iterator it, int &numEntry,
     initScaledMass_.push_back(0.0);
     scaledMass_.push_back(0.0);
     scaledMassIni_.push_back(0.0);
+    finalMoles_.push_back(0.0);
+    originalMass_.push_back(std::numeric_limits<double>::max());
   }
 
   return;
@@ -1203,11 +1205,10 @@ void KineticController::updateJMAKPhase(int midx, double timestep, int cyc) {
   // carbonation validation, 2026-07-29). We now:
   //   1. Compute the requested moles for deltaVoxels.
   //   2. Ask solidICAvailabilityScale for the fraction of that request
-  //      the aqueous representative DCs can support (Ca+2 for Ca,
-  //      HCO3- for C, etc.; see icNameToAqDCName).
+  //      the solution can supply.
   //   3. Shrink deltaVoxels by that scale.
-  //   4. Place the (possibly smaller) count; commit the aqueous debit
-  //      for the actual moles via commitSolidICTransfer.
+  //   4. Place the (possibly smaller) count, and add what was placed to the
+  //      phase with addNucleatedSolid. GEMS takes it out of the solution.
   if (deltaVoxels > 0) {
     // Precompute per-100g scaling once so cap and post-placement paths
     // share it. See classical CNT placement block for the derivation.
@@ -1249,18 +1250,7 @@ void KineticController::updateJMAKPhase(int midx, double timestep, int cyc) {
       const double moles =
           perVoxelMoles * static_cast<double>(nPlaced);        // mol/100g solid
 
-      // Commit aqueous debit BEFORE updating solid DC state so both
-      // ends of the transfer are visible in a single logical step.
-      commitSolidICTransfer(dcId, moles);
-
-      DCMoles_[dcId] += moles;
-      chemSys_->setDCLowerLimit(dcId, DCMoles_[dcId]);
-      chemSys_->setDCUpperLimit(dcId, DCMoles_[dcId]);
-
-      const double newScaledMass = km->getScaledMass() + placedMass;
-      km->setScaledMass(newScaledMass);
-      chemSys_->updateMicroPhaseMasses(microPhId, newScaledMass, 1);
-      scaledMassIni_[midx] = newScaledMass;
+      addNucleatedSolid(midx, moles, placedMass);
 
       jmakVoxelsInLattice_[midx] += nPlaced;
 
@@ -1291,142 +1281,52 @@ void KineticController::updateJMAKPhase(int midx, double timestep, int cyc) {
              gens.end());
 }
 
-namespace {
-// IC-to-aqueous-DC map. The oxidation states must agree with the table in
-// ChemicalSystem::checkICMoles. Empty return means "no aqueous
-// representative in this database"; caller falls back to charge
-// compensation via H+/OH-. H and O are unmapped (they come from
-// water/OH-/H+); charge compensation handles them.
-inline std::string icNameToAqDCName(const std::string &icName) {
-  if (icName == "Al")  return "Al+3";
-  if (icName == "C")   return "HCO3-";
-  if (icName == "Ca")  return "Ca+2";
-  if (icName == "Cl")  return "Cl-";
-  if (icName == "Fe")  return "Fe+3";  // Fe(III), as in C4AF and Fe hydrates
-  if (icName == "K")   return "K+";
-  if (icName == "Mg")  return "Mg+2";
-  if (icName == "Na")  return "Na+";
-  if (icName == "Nit") return "N2@";
-  if (icName == "S")   return "SO4-2";
-  if (icName == "Si")  return "SiO2@";
-  return "";
-}
-}  // namespace
-
 double KineticController::solidICAvailabilityScale(int solidDCId,
-                                                   double deltaSolid) const {
-  // Dissolution or no-op: aqueous only gains mass, so the request is
-  // always fully feasible.
-  if (deltaSolid <= 0.0) return 1.0;
+                                                   double moles) const {
+  if (moles <= 0.0)
+    return 1.0;
 
+  const std::vector<int> dissolvedDCs =
+      chemSys_->getMicroPhaseDCMembers(ELECTROLYTEID);
   const int numICs = chemSys_->getNumICs();
-  double capScale = 1.0;
+  double scale = 1.0;
 
   for (int i = 0; i < numICs; ++i) {
-    const std::string icName = chemSys_->getICName(i);
-    const std::string dcName = icNameToAqDCName(icName);
-    if (dcName.empty()) continue;
-    const double solidStoich = chemSys_->getDCStoich(solidDCId, i);
-    if (solidStoich <= 0.0) continue;
-    const int aqDCId = chemSys_->getDCIdOrMinusOne(dcName);
-    if (aqDCId < 0) continue;
-    const double aqStoich = chemSys_->getDCStoich(aqDCId, i);
-    if (aqStoich <= 0.0) continue;
+    const double needed = moles * chemSys_->getDCStoich(solidDCId, i);
+    if (needed <= 0.0)
+      continue; // the solid does not contain this element; go to the next one
 
-    // Aqueous DC moles that would be removed at full deltaSolid:
-    //   removed = deltaSolid * solidStoich / aqStoich
-    // Cap so that removed <= aqCurrent.
-    const double aqCurrent = chemSys_->getDCMoles(aqDCId);
-    const double requiredAqRemoval =
-        deltaSolid * solidStoich / aqStoich;
-    if (requiredAqRemoval > aqCurrent && requiredAqRemoval > 0.0) {
-      const double thisScale =
-          (aqCurrent > 0.0) ? aqCurrent / requiredAqRemoval : 0.0;
-      if (thisScale < capScale) capScale = thisScale;
+    double available = 0.0;
+    for (const int dc : dissolvedDCs)
+      available += DCMoles_[dc] * chemSys_->getDCStoich(dc, i);
+
+    for (int midx = 0; midx < pKMsize_; ++midx) {
+      const int dc = phaseKineticModel_[midx]->getDCId();
+      const double takenUp = std::max(0.0, finalMoles_[midx] - DCMoles_[dc]);
+      available -= takenUp * chemSys_->getDCStoich(dc, i);
     }
+
+    available = MAX_KINETIC_UPTAKE * std::max(0.0, available);
+    scale = std::min(scale, available / needed);
   }
 
-  if (capScale < 0.0) capScale = 0.0;
-  return capScale;
+  return scale;
 }
 
-void KineticController::commitSolidICTransfer(int solidDCId,
-                                              double deltaSolid) {
-  // See KineticController.h for the design rationale. This helper
-  // exists to plug the mass-conservation hole in the kinetic path:
-  // solid DC changes were previously landing in DCMoles_[solid] +
-  // DC bounds only, with no corresponding aqueous DC update, letting
-  // GEMS silently reconcile by inflating/deflating its internal bulk
-  // composition.
+void KineticController::addNucleatedSolid(int midx, double moles, double mass) {
+  const int phaseId = phaseKineticModel_[midx]->getMicroPhaseId();
+  const int DCId = phaseKineticModel_[midx]->getDCId();
 
-  if (std::fabs(deltaSolid) < 1.0e-30) return;
+  finalMoles_[midx] += moles;
+  chemSys_->setStopAtEquilibrium(phaseId, false);
+  chemSys_->setDCLowerLimit(DCId, finalMoles_[midx]);
+  chemSys_->setDCUpperLimit(DCId, finalMoles_[midx]);
 
-  const int numICs = chemSys_->getNumICs();
-  const int oIC = chemSys_->getICId("O");
-  const int hIC = chemSys_->getICId("H");
-
-  // Net O and H change of the whole system from this transfer, which
-  // must end at zero. Start with the solid's own change.
-  double residO = deltaSolid * chemSys_->getDCStoich(solidDCId, oIC);
-  double residH = deltaSolid * chemSys_->getDCStoich(solidDCId, hIC);
-
-  // Apply aqueous DC changes, accumulating charge for compensation.
-  // Sign: aqueous DC change = -(deltaSolid * solidStoich / aqStoich).
-  // Positive deltaSolid → subtract from aqueous. Negative → add.
-  double chargeAccum = 0.0;  // net charge change to aqueous
-  for (int i = 0; i < numICs; ++i) {
-    const std::string icName = chemSys_->getICName(i);
-    const std::string dcName = icNameToAqDCName(icName);
-    if (dcName.empty()) continue;
-    const double solidStoich = chemSys_->getDCStoich(solidDCId, i);
-    if (solidStoich <= 0.0) continue;
-    const int aqDCId = chemSys_->getDCIdOrMinusOne(dcName);
-    if (aqDCId < 0) continue;
-    const double aqStoich = chemSys_->getDCStoich(aqDCId, i);
-    if (aqStoich <= 0.0) continue;
-    const double aqDelta = -deltaSolid * solidStoich / aqStoich;
-    DCMoles_[aqDCId] += aqDelta;
-    chargeAccum += aqDelta * chemSys_->getDCCharge(aqDCId);
-    residO += aqDelta * chemSys_->getDCStoich(aqDCId, oIC);
-    residH += aqDelta * chemSys_->getDCStoich(aqDCId, hIC);
-  }
-
-  // Charge compensation via H+ or OH-.
-  // chargeAccum > 0 means aqueous became more positive → add OH- (-1).
-  // chargeAccum < 0 means aqueous became more negative → add H+ (+1).
-  if (std::fabs(chargeAccum) > 1.0e-30) {
-    const int compId = (chargeAccum > 0.0) ? chemSys_->getDCIdOrMinusOne("OH-")
-                                           : chemSys_->getDCIdOrMinusOne("H+");
-    if (compId >= 0) {
-      const double compDelta = std::fabs(chargeAccum); // |charge| = 1
-      DCMoles_[compId] += compDelta;
-      residO += compDelta * chemSys_->getDCStoich(compId, oIC);
-      residH += compDelta * chemSys_->getDCStoich(compId, hIC);
-    }
-  }
-
-  // Balance O and H with water. The mapped ICs and the charge
-  // compensation do not conserve O or H by themselves: e.g. C3S
-  // dissolution adds SiO2@ + 6 OH- (8 O, 6 H) for the 5 O the solid
-  // loses, i.e. 3 H2O too many (C3S + 3 H2O -> 3 Ca+2 + 6 OH- + SiO2).
-  // Remove (or add) exactly that much H2O@ so O is conserved; H is then
-  // conserved too for a charge-neutral solid.
-  const double waterDelta = -residO;
-  if (DCMoles_[waterDCId_] + waterDelta < 0.0) {
-    std::clog << "  WARNING: commitSolidICTransfer: water needed for "
-              << chemSys_->getDCName(solidDCId) << " (" << -waterDelta
-              << " mol) exceeds available H2O@ (" << DCMoles_[waterDCId_]
-              << " mol); clamping at zero, O/H not conserved" << endl;
-    DCMoles_[waterDCId_] = 0.0;
-  } else {
-    DCMoles_[waterDCId_] += waterDelta;
-  }
-  const double hImbalance = residH + 2.0 * waterDelta;
-  if (std::fabs(hImbalance) > 1.0e-9 * (std::fabs(residH) + 1.0e-20)) {
-    std::clog << "  WARNING: commitSolidICTransfer: H imbalance "
-              << hImbalance << " mol after water balance for "
-              << chemSys_->getDCName(solidDCId) << endl;
-  }
+  // Lattice::changeMicrostructure compares voxel counts with these volumes, so
+  // without this update it would dissolve the new voxels again
+  const double scaledMass = phaseKineticModel_[midx]->getScaledMass() + mass;
+  phaseKineticModel_[midx]->setScaledMass(scaledMass);
+  chemSys_->updateMicroPhaseMasses(phaseId, scaledMass, 1);
 }
 
 void KineticController::parseSaturatingRateSubBlock(
@@ -1706,6 +1606,7 @@ void KineticController::calculateKineticStep(double time, const double timestep,
   double hyd_time = hydTimeIni_ + timestep;
 
   chemSys_->initDCLowerLimit(0); // check !
+  chemSys_->clearStopAtEquilibrium();
 
   bool doTweak = (chemSys_->getTimesGEMFailed() > 0) ? true : false;
 
@@ -1762,6 +1663,14 @@ void KineticController::calculateKineticStep(double time, const double timestep,
     surfaceAreaIni_ = lattice_->getSurfaceArea();
 
     updateRelativeHumidity();
+  }
+
+  // GEMS may have stopped a phase early in the last step, so give each kinetic
+  // model the mass that the phase really has
+  for (int midx = 0; midx < pKMsize_; ++midx) {
+    phaseKineticModel_[midx]->setScaledMass(scaledMassIni_[midx]);
+    finalMoles_[midx] = DCMoles_[phaseKineticModel_[midx]->getDCId()];
+    originalMass_[midx] = std::min(originalMass_[midx], scaledMassIni_[midx]);
   }
 
   if (hyd_time <= beginAttackTime_) {
@@ -2045,93 +1954,54 @@ void KineticController::calculateKineticStep(double time, const double timestep,
           keepNumDCMoles = 0;
           numDCMolesDissolved = 0;
 
+          // Only the original powder contains impurities, so solid that grew
+          // during the simulation neither takes them up nor releases them
+          const double powderDissolved =
+              std::max(0.0, originalMass_[midx] - scaledMass);
+
           massImpurity =
-              massDissolved * chemSys_->getK2o(phaseDissolvedId[midx]);
+              powderDissolved * chemSys_->getK2o(phaseDissolvedId[midx]);
           totMassImpurity += massImpurity;
           dcmoles = massImpurity / chemSys_->getDCMolarMass("K2O");
           DCMoles_[impurityDCID_[0]] += dcmoles;
           impurity_K2O_[midx] = dcmoles;
 
           massImpurity =
-              massDissolved * chemSys_->getNa2o(phaseDissolvedId[midx]);
+              powderDissolved * chemSys_->getNa2o(phaseDissolvedId[midx]);
           totMassImpurity += massImpurity;
           dcmoles = massImpurity / chemSys_->getDCMolarMass("Na2O");
           DCMoles_[impurityDCID_[1]] += dcmoles;
           impurity_Na2O_[midx] = dcmoles;
 
           massImpurity =
-              massDissolved * chemSys_->getMgo(phaseDissolvedId[midx]);
+              powderDissolved * chemSys_->getMgo(phaseDissolvedId[midx]);
           totMassImpurity += massImpurity;
           dcmoles = massImpurity / chemSys_->getDCMolarMass("Per");
           DCMoles_[impurityDCID_[2]] += dcmoles;
           impurity_Per_[midx] = dcmoles;
 
           massImpurity =
-              massDissolved * chemSys_->getSo3(phaseDissolvedId[midx]);
+              powderDissolved * chemSys_->getSo3(phaseDissolvedId[midx]);
           totMassImpurity += massImpurity;
           dcmoles = massImpurity / chemSys_->getDCMolarMass("SO3");
           DCMoles_[impurityDCID_[3]] += dcmoles;
           impurity_SO3_[midx] = dcmoles;
 
+          // Impurities are released before the GEMS solve, in proportion to the
+          // full amount, so a phase that releases them must react by exactly
+          // that amount. So must a Parrot-Killoh phase, because its rate does
+          // not depend on the saturation index.
+          const bool mayStop =
+              (totMassImpurity == 0.0 &&
+               phaseKineticModel_[midx]->getModelName() != "ParrotKillohModel");
           if (scaledMass > 0) {
             numDCMolesDissolved = (massDissolved - totMassImpurity) /
                                   chemSys_->getDCMolarMass(DCId);
 
-            // Sign of numDCMolesDissolved:
-            //   > 0: dissolution (SI < 1 branch). Solid loses moles;
-            //        aqueous should gain the corresponding IC content.
-            //   < 0: precipitation (SI > 1 branch in Standard/SR).
-            //        Solid gains moles; aqueous should lose IC content.
-            //
-            // Delta to solid = -numDCMolesDissolved (matches
-            // commitSolidICTransfer sign convention: positive =
-            // precipitation).
-            //
-            // Mass-conservation guard for precipitation via this path
-            // (Portlandite growing back from supersaturated solution,
-            // etc.). Uncapped, Standard would fund unphysical solid
-            // growth from phantom Ca — same failure mode the CNT/JMAK
-            // path had. Cap by aqueous availability and rescale
-            // massDissolved + impurities to match. Impurities were
-            // already added above using the uncapped massDissolved;
-            // we unwind and reapply so the state stays consistent.
-            const double deltaSolid = -numDCMolesDissolved;
-            if (deltaSolid > 0.0) {
-              const double avail =
-                  solidICAvailabilityScale(DCId, deltaSolid);
-              if (avail < 1.0) {
-                std::clog << "  Standard/mass-cap: "
-                          << phaseKineticModel_[midx]->getName()
-                          << " cyc=" << cyc
-                          << " requested_precip=" << deltaSolid
-                          << " availableScale=" << avail << endl;
-
-                // Unwind impurity release, rescale, reapply.
-                DCMoles_[impurityDCID_[0]] -= impurity_K2O_[midx];
-                DCMoles_[impurityDCID_[1]] -= impurity_Na2O_[midx];
-                DCMoles_[impurityDCID_[2]] -= impurity_Per_[midx];
-                DCMoles_[impurityDCID_[3]] -= impurity_SO3_[midx];
-                impurity_K2O_[midx] *= avail;
-                impurity_Na2O_[midx] *= avail;
-                impurity_Per_[midx] *= avail;
-                impurity_SO3_[midx] *= avail;
-                DCMoles_[impurityDCID_[0]] += impurity_K2O_[midx];
-                DCMoles_[impurityDCID_[1]] += impurity_Na2O_[midx];
-                DCMoles_[impurityDCID_[2]] += impurity_Per_[midx];
-                DCMoles_[impurityDCID_[3]] += impurity_SO3_[midx];
-
-                // Rescale mass/moles bookkeeping.
-                massDissolved *= avail;
-                totMassImpurity *= avail;
-                numDCMolesDissolved *= avail;
-                scaledMass = scaledMassIni_[midx] - massDissolved;
-
-                // Sync kinetic model + microphase state to capped mass.
-                phaseKineticModel_[midx]->setScaledMass(scaledMass);
-                chemSys_->updateMicroPhaseMasses(phaseDissolvedId[midx],
-                                                 scaledMass, 0);
-              }
-            }
+            // Positive if the phase dissolves, negative if it grows. Growth
+            // needs no cap here, because
+            // ChemicalSystem::solveWithEquilibriumStops checks what the solution
+            // can supply.
             keepNumDCMoles = DCMoles_[DCId] - numDCMolesDissolved;
 
             // DC-depletion clamp (Session 62). If the kinetic law's requested
@@ -2142,8 +2012,7 @@ void KineticController::calculateKineticStep(double time, const double timestep,
             // the first small-phase depletion event (e.g. Ferrite at ~14 h in
             // fly-ash mixes -- reproduced Session 61 on cem152-fa). The clamp
             // is physically correct at depletion: dissolve exactly what's
-            // left, no more. Must run BEFORE commitSolidICTransfer so the
-            // aqueous side receives the clamped (not the over-large) amount.
+            // left, no more.
             if (keepNumDCMoles < 0) {
               const double origRequest = numDCMolesDissolved;
               numDCMolesDissolved = DCMoles_[DCId];
@@ -2158,15 +2027,6 @@ void KineticController::calculateKineticStep(double time, const double timestep,
                   << "    DCMoles_/requested/clamped : " << DCMoles_[DCId]
                   << " / " << origRequest << " / " << numDCMolesDissolved
                   << endl;
-            }
-
-            // Commit the aqueous transfer for the (possibly capped, possibly
-            // clamped) solid change. See KineticController.h for design
-            // rationale. Moved BELOW the depletion clamp above so the
-            // aqueous IC side does not receive an over-large transfer that
-            // the solid side cannot honor.
-            if (std::fabs(numDCMolesDissolved) > 0.0) {
-              commitSolidICTransfer(DCId, -numDCMolesDissolved);
             }
           } else if (scaledMass < 0) {
             // Mass/moles bookkeeping inconsistency -- distinct from the DC
@@ -2205,24 +2065,22 @@ void KineticController::calculateKineticStep(double time, const double timestep,
           //      <<  DCMoles_[DCId] << " / " << numDCMolesDissolved << " / "
           //      << keepNumDCMoles << endl;
 
-          chemSys_->setDCLowerLimit(DCId, keepNumDCMoles);
-          chemSys_->setDCUpperLimit(DCId, keepNumDCMoles);
-
-          // Explicitly update the solid DCMoles_ to match keepNumDCMoles.
-          // Prior to this, only the DC bounds were set here and the actual
-          // DCMoles_[DCId] was left at its old (pre-dissolution) value —
-          // GEMS was expected to update it during its solve. But GEMS's
-          // internal bulk composition is derived (in AIA/SIA modes) from
-          // the DCMoles_ passed in at GEM_from_MT, so leaving the stale
-          // solid value there double-counted the transferred IC content:
-          // the solid still "held" the mass while the aqueous DC
-          // (updated by commitSolidICTransfer above) had ALREADY received
-          // it. Result: bIC[Ca] was inflated by exactly the amount of
-          // Portlandite dissolved (or Cal precipitated) every cycle,
-          // producing a small but cumulative phantom-Ca gap. Fix: keep
-          // solid DCMoles_ in sync with the bound so bIC computed from
-          // Sum(DC*stoich) reflects the true post-dissolution state.
-          DCMoles_[DCId] = keepNumDCMoles;
+          // Set the limits only, and leave DCMoles_ as it was at the start of
+          // the step. GEMS adds up the elements in DCMoles_ and divides them
+          // between the solid (within its limits) and the solution, so it
+          // moves the atoms itself.
+          //
+          // Equal limits mean that the phase reacts by exactly this amount. A
+          // phase that may stop at equilibrium gets the whole range from no
+          // reaction to the full amount.
+          finalMoles_[midx] = keepNumDCMoles;
+          chemSys_->setStopAtEquilibrium(phaseDissolvedId[midx], mayStop);
+          chemSys_->setDCLowerLimit(
+              DCId, mayStop ? std::min(DCMoles_[DCId], keepNumDCMoles)
+                            : keepNumDCMoles);
+          chemSys_->setDCUpperLimit(
+              DCId, mayStop ? std::max(DCMoles_[DCId], keepNumDCMoles)
+                            : keepNumDCMoles);
 
           if (verbose_) {
             std::clog
@@ -2252,15 +2110,9 @@ void KineticController::calculateKineticStep(double time, const double timestep,
         //      electrolyte sites; returns nPlaced (may be < nWant if sites exhausted)
         //   5. Convert placed voxel count to normalized-per-100g mass, moles,
         //      and volume (see block comment below for the scale factors).
-        //   6. Update DCMoles_, KineticModel::scaledMass_, and
-        //      ChemicalSystem::microPhaseMass_ so downstream code (GEMS
-        //      constraint bounds, kinetic bookkeeping, and
-        //      Lattice::changeMicrostructure via getMicroPhaseVolume) all see
-        //      a consistent post-placement state.
-        //   7. Raise BOTH DC lower and upper limits to the new DCMoles_[dcId] —
-        //      lower to prevent GEMS from dissolving the nuclei back to the
-        //      stale kinetic-computed floor, upper because the pre-loop CNT-lock
-        //      may have zeroed it and DCMoles > 0 would violate UpperLimit = 0.
+        //   6. addNucleatedSolid adds the placed amount to the phase: to its
+        //      mass, and to both of its DC limits, so that GEMS takes exactly
+        //      that amount out of the solution.
         if (useNucleationKinetics_) {
           // Two paths, selected per-phase by whether the config supplied
           // a jmak sub-block alongside the nucleation block:
@@ -2352,48 +2204,7 @@ void KineticController::calculateKineticStep(double time, const double timestep,
                     lattice_->getInitSolidMass();             // g per 100g solid
                 double moles = placedMass / molarMass;        // mol per 100g solid
 
-                // Commit aqueous debit for the actual moles placed
-                // (mass conservation — see solidICAvailabilityScale
-                // pre-cap above and helper docs).
-                commitSolidICTransfer(dcId, moles);
-
-                DCMoles_[dcId] += moles;
-                // Lock the newly-placed nuclei against GEMS redissolving
-                // them back this cycle. Without this, GEMS uses the
-                // kinetic-computed DCLowerLimit set at line ~1271 (pre-CNT
-                // state) as its floor, and immediately "dissolves" all the
-                // placed voxels back to that stale floor.
-                // Also raise the UpperLimit — otherwise, if the pre-loop
-                // "CNT-lock" block zeroed both limits (zero-mass CNT phase),
-                // DCMoles > 0 would violate UpperLimit=0 and GEMS would
-                // reject the placement.
-                chemSys_->setDCLowerLimit(dcId, DCMoles_[dcId]);
-                chemSys_->setDCUpperLimit(dcId, DCMoles_[dcId]);
-
-                // Sync KineticModel::scaledMass_ AND
-                // ChemicalSystem::microPhaseMass_/microPhaseVolume_ with the
-                // placed mass. Reason: for kinetic phases (Standard/
-                // Pozzolanic/SaturatingRate with a nucleation block),
-                // ChemicalSystem::calculateState skips the
-                // GEMPhaseVolume->microPhaseVolume fill (guarded by
-                // `if (!isKinetic_[i])` at ChemicalSystem.cc:2763 and :2822).
-                // Kinetic-phase volumes are maintained by KineticController
-                // via updateMicroPhaseMasses. Without this update,
-                // microPhaseVolume_[phase] stays at 0 all cycle,
-                // Lattice::changeMicrostructure reads vfrac_next=0, and
-                // dissolves every CNT-placed voxel the same cycle it was
-                // placed.
-                //
-                // scaledMassIni_[midx] refresh matters if a lattice recall
-                // path fires later in this cycle: Controller.cc:1302 calls
-                // updateKineticStep which uses scaledMassIni_[midx] as the
-                // reset baseline; a stale zero there would undo the CNT
-                // placement in the recall path.
-                double newScaledMass =
-                    phaseKineticModel_[midx]->getScaledMass() + placedMass;
-                phaseKineticModel_[midx]->setScaledMass(newScaledMass);
-                chemSys_->updateMicroPhaseMasses(microPhId, newScaledMass, 1);
-                scaledMassIni_[midx] = newScaledMass;
+                addNucleatedSolid(midx, moles, placedMass);
 
                 if (verbose_) {
                   std::clog << "  CNT: "
@@ -2530,26 +2341,30 @@ void KineticController::updateKineticStep(int cyc, int pId, double scaledMass,
     keepNumDCMoles = 0;
     numDCMolesDissolved = 0;
 
+    // Only the original powder contains impurities
+    const double powderDissolved =
+        std::max(0.0, originalMass_[midx] - scaledMass);
+
     double dcmoles;
-    massImpurity = massDissolved * chemSys_->getK2o(pId);
+    massImpurity = powderDissolved * chemSys_->getK2o(pId);
     totMassImpurity += massImpurity;
     dcmoles = massImpurity / chemSys_->getDCMolarMass("K2O");
     DCMoles_[impurityDCID_[0]] += dcmoles;
     impurity_K2O_[midx] = dcmoles;
 
-    massImpurity = massDissolved * chemSys_->getNa2o(pId);
+    massImpurity = powderDissolved * chemSys_->getNa2o(pId);
     totMassImpurity += massImpurity;
     dcmoles = massImpurity / chemSys_->getDCMolarMass("Na2O");
     DCMoles_[impurityDCID_[1]] += dcmoles;
     impurity_Na2O_[midx] = dcmoles;
 
-    massImpurity = massDissolved * chemSys_->getMgo(pId);
+    massImpurity = powderDissolved * chemSys_->getMgo(pId);
     totMassImpurity += massImpurity;
     dcmoles = massImpurity / chemSys_->getDCMolarMass("Per");
     DCMoles_[impurityDCID_[2]] += dcmoles;
     impurity_Per_[midx] = dcmoles;
 
-    massImpurity = massDissolved * chemSys_->getSo3(pId);
+    massImpurity = powderDissolved * chemSys_->getSo3(pId);
     totMassImpurity += massImpurity;
     dcmoles = massImpurity / chemSys_->getDCMolarMass("SO3");
     DCMoles_[impurityDCID_[3]] += dcmoles;
@@ -2557,8 +2372,13 @@ void KineticController::updateKineticStep(int cyc, int pId, double scaledMass,
 
     numDCMolesDissolved =
         (massDissolved - totMassImpurity) / chemSys_->getDCMolarMass(DCId);
-    keepNumDCMoles = DCMoles_[DCId] - numDCMolesDissolved;
+    // DCMoles_ still holds the amount at the start of the step
+    keepNumDCMoles = std::max(0.0, DCMoles_[DCId] - numDCMolesDissolved);
 
+    // The microstructure decides this amount, so the phase may not stop at
+    // equilibrium
+    finalMoles_[midx] = keepNumDCMoles;
+    chemSys_->setStopAtEquilibrium(pId, false);
     chemSys_->setDCLowerLimit(DCId, keepNumDCMoles);
     chemSys_->setDCUpperLimit(DCId, keepNumDCMoles);
 
@@ -2701,7 +2521,8 @@ double KineticController::computeKineticsBasedMaxTimestep(
       int dcId = phaseKineticModel_[i]->getDCId();
 
       // Get the current scaled mass for this phase
-      double scaledMass = phaseKineticModel_[i]->getScaledMass();
+      double scaledMass =
+          chemSys_->getMicroPhaseMass(phaseKineticModel_[i]->getMicroPhaseId());
 
       // Skip phases with no mass remaining
       if (scaledMass <= 0.0) {

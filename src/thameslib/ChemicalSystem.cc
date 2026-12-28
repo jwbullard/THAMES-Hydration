@@ -2621,45 +2621,6 @@ int ChemicalSystem::calculateState(double time, bool isFirst = false,
     std::clog.flush();
   }
 
-  node_->GEM_from_MT(nodeHandle_, nodeStatus_, T_, P_, Vs_, Ms_, ICMoles_,
-                     DCUpperLimit_, DCLowerLimit_, specificSurfaceArea_,
-                     DCMoles_);
-
-  if (isFirst) {
-    for (int i = 0; i < numICs_; i++) {
-      ICMoles_[i] = 0.0;
-    }
-  }
-
-  if (verbose_) {
-    std::clog << "ChemicalSystem::calculateState Exiting GEM_from_MT" << endl;
-    std::clog << "DCMoles:" << endl;
-    for (int i = 0; i < numDCs_; ++i) {
-      std::clog << "    " << DCName_[i] << ": " << DCMoles_[i] << ", ["
-                << DCLowerLimit_[i] << ", " << DCUpperLimit_[i] << "]" << endl;
-    }
-    std::clog.flush();
-  }
-
-  /// For passing the current THAMES time and time step into the working
-  /// instance of the DBR structure.
-  ///
-  /// This function returns nothing and appears to be incapable of throwing an
-  /// exception
-  ///
-  ///
-  /// @todo Check carefully if this function can throw an exception
-  ///
-  /// @note This function call seems to be optional.  It is not needed for
-  /// the GEM data structures or calculations, but mostly for debugging
-  /// purposes.
-  ///
-  /// @note This function used to be called GEM_set_MT in older versions of
-  /// GEMS3K
-  ///
-
-  node_->GEM_from_MT_time(time, 1.0);
-
   ///
   /// Run GEM thermodynamic calculation.
   ///
@@ -2692,8 +2653,15 @@ int ChemicalSystem::calculateState(double time, bool isFirst = false,
   ///    error (e.g., memory corruption). Need restart
   ///
 
-  // Always use true for AIA mode (fresh start from DBR file each cycle)
-  nodeStatus_ = node_->GEM_run(true);
+  // solveWithEquilibriumStops always uses true for AIA mode (fresh start from
+  // DBR file each cycle)
+  solveWithEquilibriumStops(time);
+
+  if (isFirst) {
+    for (int i = 0; i < numICs_; i++) {
+      ICMoles_[i] = 0.0;
+    }
+  }
 
   if (!(nodeStatus_ == OK_GEM_AIA || nodeStatus_ == OK_GEM_SIA)) {
     bool dothrow = false;
@@ -2844,6 +2812,13 @@ int ChemicalSystem::calculateState(double time, bool isFirst = false,
                    &solutPhaseMoles_[0], &solutPhaseVolume_[0],
                    &solutPhaseMass_[0], &pSolutPhaseStoich_[0], &carrier_[0],
                    &specificSurfaceArea_[0], &pSolidStoich_[0]);
+
+  // Phases that may stop at equilibrium: take their masses from GEMS
+  for (const int phaseId : stopAtEquilibrium_) {
+    const int DCId = getMicroPhaseDCMembers(phaseId, 0);
+    updateMicroPhaseMasses(
+        phaseId, std::max(0.0, DCMoles_[DCId]) * getDCMolarMass(DCId), 0);
+  }
 
   /// used to check if all DCMoles_ have right values according to corresponding
   ///   DCUpperLimit_ & DCUpperLimit_
@@ -3244,6 +3219,112 @@ int ChemicalSystem::calculateState(double time, bool isFirst = false,
   }
 
   return timesGEMFailed_;
+}
+
+void ChemicalSystem::solveWithEquilibriumStops(const double time) {
+  // How the amount of a phase is decided in a solve
+  enum class AmountRule {
+    fullReaction,  // the phase reacts by its full kinetic amount
+    chosenByGEMS,  // GEMS chooses the amount
+    heldAtRangeEnd // the phase is held at one end of its kinetic range
+  };
+
+  struct Phase {
+    int phaseId;
+    int DCId;
+    double start; // moles at the start of the step
+    double full;  // moles after reacting by the full kinetic amount
+    AmountRule rule;
+    double moles; // moles to hold, unless GEMS chooses the amount
+  };
+
+  const double tolSI = 1.0e-4;     // tolerance on a saturation index of 1
+  const double tolMoles = 1.0e-10; // too small an amount to matter
+
+  const std::vector<double> startMoles(DCMoles_, DCMoles_ + numDCs_);
+  const std::vector<int> dissolvedDCs = getMicroPhaseDCMembers(ELECTROLYTEID);
+  std::vector<Phase> phases;
+
+  for (const int phaseId : stopAtEquilibrium_) {
+    const int DCId = getMicroPhaseDCMembers(phaseId, 0);
+    const double start = DCMoles_[DCId];
+
+    // The kinetic limits are the start and the end of the full reaction
+    const double full = (DCUpperLimit_[DCId] > start) ? DCUpperLimit_[DCId]
+                                                      : DCLowerLimit_[DCId];
+    AmountRule rule = AmountRule::fullReaction;
+    if (std::fabs(full - start) < tolMoles) {
+      rule = AmountRule::heldAtRangeEnd; // not worth another solve
+    } else if (full > start) {
+      // A precipitating phase must not use up an element. If its full amount
+      // needs too much of one, let GEMS choose the amount from the beginning.
+      for (int i = 0; i < numICs_; ++i) {
+        double dissolved = 0.0;
+        for (const int dc : dissolvedDCs)
+          dissolved += DCMoles_[dc] * getDCStoich(dc, i);
+        const double needed = (full - start) * getDCStoich(DCId, i);
+        if (needed > 0.0 && needed > MAX_KINETIC_UPTAKE * dissolved)
+          rule = AmountRule::chosenByGEMS;
+      }
+    }
+    phases.push_back({phaseId, DCId, start, full, rule, full});
+
+    // The mass is read back from GEMS after the solve
+    microPhaseMass_[phaseId] = start * getDCMolarMass(DCId);
+  }
+
+  // Each phase can only go from fullReaction to chosenByGEMS to heldAtRangeEnd,
+  // so this loop always ends
+  bool solveAgain = true;
+  while (solveAgain) {
+    solveAgain = false;
+
+    for (const Phase &p : phases) {
+      const bool isFree = (p.rule == AmountRule::chosenByGEMS);
+      DCLowerLimit_[p.DCId] = isFree ? 0.0 : p.moles;
+      DCUpperLimit_[p.DCId] = isFree ? 1.0e6 : p.moles;
+    }
+
+    std::copy(startMoles.begin(), startMoles.end(), DCMoles_);
+    nodeStatus_ = NEED_GEM_AIA;
+    node_->GEM_from_MT(nodeHandle_, nodeStatus_, T_, P_, Vs_, Ms_, ICMoles_,
+                       DCUpperLimit_, DCLowerLimit_, specificSurfaceArea_,
+                       DCMoles_);
+    node_->GEM_from_MT_time(time, 1.0);
+    nodeStatus_ = node_->GEM_run(true);
+
+    if (nodeStatus_ != OK_GEM_AIA && nodeStatus_ != BAD_GEM_AIA)
+      break; // no result to check; calculateState handles the failure
+
+    for (Phase &p : phases) {
+      if (p.rule == AmountRule::fullReaction) {
+        const double SI =
+            pow(10, node_->Ph_SatInd(microPhaseMembers_[p.phaseId][0]));
+        const bool passedEquilibrium =
+            (p.full < p.start) ? (SI > 1.0 + tolSI) : (SI < 1.0 - tolSI);
+        if (passedEquilibrium) {
+          p.rule = AmountRule::chosenByGEMS;
+          solveAgain = true;
+        }
+      } else if (p.rule == AmountRule::chosenByGEMS) {
+        const double least = std::min(p.start, p.full);
+        const double most = std::max(p.start, p.full);
+        const double found = node_->DC_n(p.DCId);
+        if (found < least - tolMoles || found > most + tolMoles) {
+          p.rule = AmountRule::heldAtRangeEnd;
+          p.moles = (found < least) ? least : most;
+          solveAgain = true;
+        }
+      }
+    }
+  }
+
+  // Controller may solve this step again, so put the starting state back
+  std::copy(startMoles.begin(), startMoles.end(), DCMoles_);
+  for (const Phase &p : phases) {
+    DCLowerLimit_[p.DCId] = std::min(p.start, p.full);
+    DCUpperLimit_[p.DCId] = std::max(p.start, p.full);
+  }
 }
 
 void ChemicalSystem::updateMicroPhaseSI(void) {

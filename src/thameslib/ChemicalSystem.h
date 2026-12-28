@@ -502,6 +502,11 @@ class ChemicalSystem {
       GEMPhaseStoich_; /**< List of amount of moles of each IC in
                            a given GEM CSD phase (vector form) */
 
+  /** Kinetic phases (microstructure ids) that GEMS may stop at equilibrium in
+      the present time step. All other kinetic phases react by exactly the
+      amount that their rate law gives */
+  std::set<int> stopAtEquilibrium_;
+
   double *ICMoles_;     /**< List of number of moles of each IC in system */
   double *ICResiduals_; /**< List of errors in IC moles for mass balance */
   double *ICChemicalPotential_; /**< List of chemical potentials of each IC, in
@@ -3400,6 +3405,47 @@ public:
     }
     ICMoles_[getICId("O")] = oxygenAdded;
   }
+
+  /**
+  @brief Choose whether GEMS may stop a kinetic phase at equilibrium before it
+  has reacted by its full kinetic amount.
+
+  @param phaseId is the microstructure phase id
+  @param mayStop is true if the phase may stop at equilibrium, and false if it
+  must react by exactly the amount set by its limits
+  */
+  void setStopAtEquilibrium(const int phaseId, const bool mayStop) {
+    if (mayStop)
+      stopAtEquilibrium_.insert(phaseId);
+    else
+      stopAtEquilibrium_.erase(phaseId);
+  }
+
+  /**
+  @brief Forget which phases may stop at equilibrium, before a new time step
+  */
+  void clearStopAtEquilibrium() { stopAtEquilibrium_.clear(); }
+
+  /**
+  @brief Run GEMS for one time step, and stop kinetic phases at equilibrium.
+
+  First solve with every kinetic phase reacting by its full kinetic amount. If
+  a phase in stopAtEquilibrium_ went past equilibrium (it dissolved until the
+  solution was supersaturated, or precipitated until it was undersaturated),
+  let GEMS choose its amount and solve again, so that it ends at a saturation
+  index of 1. If GEMS then chooses an amount outside the range between no
+  reaction and the full kinetic amount, fix the phase at the nearer end of that
+  range and solve again.
+
+  GEMS is never given a narrow range to work in, because it often fails to
+  converge when a phase is pressed against one end of a narrow range.
+
+  On return, nodeStatus_ describes the last solve, and DCMoles_ and the limits
+  are as they were on entry, because Controller may solve the same step again.
+
+  @param time is the simulation time [h]
+  */
+  void solveWithEquilibriumStops(const double time);
 
   /**
   @brief Store the opposite of the system's net charge in ICMoles_, so that the

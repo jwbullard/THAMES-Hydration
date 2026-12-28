@@ -29,7 +29,7 @@ converges on a limit it never reaches (observed 2026-10-14: Anhydrite near
 214 h, Gypsum and Bassanite near 93.7 h, cem151 w/c 0.32 sealed). With the
 floor, once the remainder is below one voxel the next step requests more
 than is left, and the DC-depletion clamp in calculateKineticStep dissolves
-exactly the remainder through commitSolidICTransfer, conserving mass. The
+exactly the remainder, conserving mass. The
 departure from the kinetic law is bounded by one voxel's worth of each phase
 finishing within one step. The same floor serves a phase precipitating from a
 trace amount, whose dt the unfloored rule would also throttle.

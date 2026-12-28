@@ -281,6 +281,12 @@ or using GEMS preconditioner adjustments).
 */
 inline const double IC_FLOOR = 1.0e-5;
 
+/// Largest fraction of any dissolved element that a kinetic phase may take up
+/// in one time step without GEMS checking the amount. The value 0.5 was chosen
+/// by judgment. Limestone results do not depend on it (0.25 to 0.9 tested), but
+/// JMAK nucleation does, so it is provisional there.
+inline const double MAX_KINETIC_UPTAKE = 0.5;
+
 // Pi now lives in PhysicalConstants.h (included above).
 
 inline const double S_PER_MINUTE = 60.0;

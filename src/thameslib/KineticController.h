@@ -182,6 +182,12 @@ private:
                                         step*/
   std::vector<double> scaledMassIni_; /**< List of scaled masses before a given time
                                            step*/
+  std::vector<double> originalMass_; /**< Scaled mass of each kinetic phase that
+                                          is left from the original powder. Only
+                                          this part contains impurities. Solid
+                                          that grew on it dissolves first */
+  std::vector<double> finalMoles_; /**< Moles of each kinetic phase after its full
+                                        kinetic reaction in the present time step */
 
   std::vector<int> impurityDCID_;     /**< vector of the DCIds of all impurities
                                            contained and able to be eliberated by
@@ -487,59 +493,32 @@ public:
   void updateJMAKPhase(int midx, double timestep, int cyc);
 
   /**
-  @brief Compute the mass-availability cap scale for a precipitation.
+  @brief Fraction of a requested precipitation that the solution can supply.
 
-  Dry-run companion to `commitSolidICTransfer`: returns the fraction of
-  a requested precipitation that the aqueous pool can support without
-  driving any representative aqueous DC below zero. Returns 1.0 for
-  dissolution (`deltaSolid <= 0`, aqueous only gains mass) and for
-  precipitation that the pool can fully cover; returns [0, 1) when the
-  precipitation must be capped.
+  Adds up each element over all of its dissolved species, takes away what the
+  kinetic phases already take up in this step, and allows at most
+  MAX_KINETIC_UPTAKE of what is left.
 
-  Callers use this to shrink their voxel count BEFORE calling
-  `nucleatePhaseRnd`, then call `commitSolidICTransfer` after actual
-  placement to record the aqueous update.
+  Needed for nucleation only, which places voxels before GEMS runs, so that GEMS
+  cannot correct the amount afterwards.
 
-  @param solidDCId  DC index of the solid phase whose amount changed
-  @param deltaSolid requested change in solid moles
-                    (+ precipitation, - dissolution)
-  @return scale in [0, 1]; multiply requested solid delta by this
+  @param solidDCId is the DC index of the precipitating solid
+  @param moles is the amount requested
+  @return a number from 0 to 1 to multiply the request by
   */
-  double solidICAvailabilityScale(int solidDCId, double deltaSolid) const;
+  double solidICAvailabilityScale(int solidDCId, double moles) const;
 
   /**
-  @brief Commit the aqueous DC transfer corresponding to a solid change.
+  @brief Add newly nucleated solid to a phase's amount for this time step.
 
-  Enforces mass conservation for kinetic-path solid changes
-  (precipitation via JMAK/classical CNT, dissolution via SR/PK/Standard).
-  Prior to this helper, the placement/dissolution paths only wrote to
-  `DCMoles_[solidDCId]` and its DC bounds; the IC content transferred
-  in/out of the aqueous phase was never credited/debited, so GEMS
-  silently reconciled by adjusting its internal bulk composition. That
-  reconciliation is invisible from a mass-accounting standpoint but
-  breaks mass conservation over the run (see HEN carbonation validation:
-  ~270 mol of "phantom Ca" appeared in Calcite while only 1.35 mol of
-  Ca existed in the initial system).
+  The voxels are already in the microstructure, so the phase must then have
+  exactly this amount and may not stop at equilibrium.
 
-  Sign convention:
-  - `deltaSolid > 0` (precipitation): IC content moves FROM aqueous
-    TO solid. Aqueous representative DCs are decremented.
-  - `deltaSolid < 0` (dissolution): IC content moves FROM solid TO
-    aqueous. Aqueous representative DCs are incremented.
-
-  Caller is responsible for ensuring `deltaSolid` is feasible (use
-  `solidICAvailabilityScale` first for precipitations). This method
-  does NOT re-cap; it commits whatever it is given.
-
-  The IC-to-aqueous-DC mapping is `icNameToAqDCName` in KineticController.cc
-  (Ca → Ca+2, C → HCO3-, S → SO4-2, ...). H and O are not mapped —
-  they come from water; charge compensation via H+/OH- handles them.
-  Charge accumulated during the IC transfer is compensated at the end.
-
-  @param solidDCId  DC index of the solid phase whose amount changed
-  @param deltaSolid actual change in solid moles committed by the caller
+  @param midx is the index of the kinetic model
+  @param moles is the amount nucleated
+  @param mass is the scaled mass nucleated [g per 100 g of solid]
   */
-  void commitSolidICTransfer(int solidDCId, double deltaSolid);
+  void addNucleatedSolid(int midx, double moles, double mass);
 
   /**
   @brief Get the scaled mass of the phase in the kinetic model.
