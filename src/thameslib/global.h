@@ -287,6 +287,10 @@ inline const double IC_FLOOR = 1.0e-5;
 /// JMAK nucleation does, so it is provisional there.
 inline const double MAX_KINETIC_UPTAKE = 0.5;
 
+/// A kinetic phase starts a time step at equilibrium if its saturation index is
+/// this close to 1
+inline const double AT_EQUILIBRIUM = 0.01;
+
 // Pi now lives in PhysicalConstants.h (included above).
 
 inline const double S_PER_MINUTE = 60.0;

@@ -43,6 +43,9 @@ Bassanite, Gypsum, and Portlandite when CNT is enabled).
 */
 
 class StandardKineticModel : public KineticModel {
+private:
+  double molesPerStep_ = 0.0; /**< Moles that would dissolve in the present time
+                                   step if the driving force were 1 */
 
 protected:
   double
@@ -306,6 +309,13 @@ public:
   */
   double getGrowthVelocity(double S) const override;
 
+  /**
+  @brief Part of the rate law that depends on the saturation index: positive
+  below 1 (dissolution), 0 at 1, negative above 1 (growth).
+  */
+  double drivingForce(double SI) const;
+
+  double getMolesDissolved(double SI) const override;
 }; // End of StandardKineticModel class
 
 #endif // SRC_THAMESLIB_STANDARDKINETICMODEL_H_

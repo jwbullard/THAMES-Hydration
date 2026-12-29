@@ -110,6 +110,22 @@ SaturatingRateModel::SaturatingRateModel(ChemicalSystem *cs, Lattice *lattice,
   leachTime_ = 1.0e10;
 }
 
+double SaturatingRateModel::ratePerArea(double SI) const {
+  if (SI < 1.0)
+    return sat::dissolutionRate(dissolution_->rateConstant, dissolution_->B,
+                                dissolution_->n, SI);
+  if (SI > 1.0) {
+    const SaturatingRateParameters &pp =
+        precipitation_.has_value() ? *precipitation_ : *dissolution_;
+    return -sat::precipitationRate(pp.rateConstant, pp.B, pp.n, SI);
+  }
+  return 0.0;
+}
+
+double SaturatingRateModel::getMolesDissolved(double SI) const {
+  return areaTimesStep_ * ratePerArea(SI);
+}
+
 void SaturatingRateModel::calculateKineticStep(const double timestep,
                                                double &scaledMass,
                                                double &massDissolved, int cyc,
@@ -120,6 +136,7 @@ void SaturatingRateModel::calculateKineticStep(const double timestep,
 
   try {
     scaledMass_ = scaledMass;
+    areaTimesStep_ = 0.0;
 
     // CNT bypass (guard G3 in docs/CNT_ARCHITECTURE.md, mirrors
     // StandardKineticModel.cc:195). When the phase has a CNT block
@@ -185,33 +202,20 @@ void SaturatingRateModel::calculateKineticStep(const double timestep,
     // Sign convention (matches StandardKineticModel):
     //   dissolution  -> positive dissrate  (solid mass decreases)
     //   precipitation-> negative dissrate  (solid mass increases)
-    if (S < 1.0) {
-      const double r = sat::dissolutionRate(dissolution_->rateConstant,
-                                            dissolution_->B, dissolution_->n,
-                                            S);
-      dissrate = r * rhFactor_ * area;
-    } else if (S > 1.0) {
-      // Fall back to dissolution parameters if the input JSON did not
-      // supply a precipitation block. Log once per phase so the working
-      // symmetric-default assumption is auditable.
-      const SaturatingRateParameters &pp =
-          precipitation_.has_value() ? *precipitation_ : *dissolution_;
-      if (!precipitation_.has_value() && !precipitationFallbackLogged_) {
-        std::clog << "      SaturatingRateModel::calculateKineticStep - "
-                     "precipitation block absent for "
-                  << name_
-                  << "; using dissolution parameters (microscopic reversibility"
-                     " default)."
-                  << endl;
-        precipitationFallbackLogged_ = true;
-      }
-      const double r = sat::precipitationRate(pp.rateConstant, pp.B, pp.n, S);
-      dissrate = -r * rhFactor_ * area;
-    } else {
-      dissrate = 0.0;
+    if (S > 1.0 && !precipitation_.has_value() &&
+        !precipitationFallbackLogged_) {
+      // Log once per phase so the working symmetric-default assumption is
+      // auditable.
+      std::clog << "      SaturatingRateModel::calculateKineticStep - "
+                   "precipitation block absent for "
+                << name_
+                << "; using dissolution parameters (microscopic reversibility"
+                   " default)."
+                << endl;
+      precipitationFallbackLogged_ = true;
     }
-
-    dissrate *= arrhenius_;
+    dissrate = ratePerArea(S) * rhFactor_ * area * arrhenius_;
+    areaTimesStep_ = rhFactor_ * area * arrhenius_ * timestep;
 
     // dissrate: mol of phase per 100 g of total solid per hour
     // timestep: hours

@@ -147,6 +147,16 @@ StandardKineticModel::StandardKineticModel(ChemicalSystem *cs, Lattice *lattice,
   return;
 }
 
+double StandardKineticModel::drivingForce(double SI) const {
+  if (SI < 1.0)
+    return pow(1.0 - pow(SI, siexp_), dfexp_);
+  return -pow(pow(SI, siexp_) - 1.0, dfexp_);
+}
+
+double StandardKineticModel::getMolesDissolved(double SI) const {
+  return molesPerStep_ * drivingForce(SI);
+}
+
 void StandardKineticModel::calculateKineticStep(const double timestep,
                                                 double &scaledMass,
                                                 double &massDissolved, int cyc,
@@ -174,6 +184,7 @@ void StandardKineticModel::calculateKineticStep(const double timestep,
     // double vfh2o = lattice_->getVolumeFraction(ELECTROLYTEID);
 
     scaledMass_ = scaledMass;
+    molesPerStep_ = 0.0;
 
     // ---------- CNT bypass (guard G3 in docs/CNT_ARCHITECTURE.md) ----------
     // If this phase has a nucleation block AND currently has zero mass,
@@ -298,15 +309,10 @@ void StandardKineticModel::calculateKineticStep(const double timestep,
     // equation for quartz.  Needs to be calibrated for silica fume, but
     // hopefully the BET area and LOI will help do that.
 
-    if (saturationIndex < 1.0) {
-      dissrate = dissolutionRateConst_ * rhFactor_ * area *
-                 pow((1.0 - pow(saturationIndex, siexp_)), dfexp_);
-    } else {
-      dissrate = -dissolutionRateConst_ * rhFactor_ * area *
-                 pow((pow(saturationIndex, siexp_) - 1.0), dfexp_);
-    }
-
-    dissrate *= arrhenius_;
+    dissrate = dissolutionRateConst_ * rhFactor_ * area * arrhenius_ *
+               drivingForce(saturationIndex);
+    molesPerStep_ =
+        dissolutionRateConst_ * rhFactor_ * area * arrhenius_ * timestep;
 
     // dissrate has units of mol of phase per 100 g of solid per hour
     // timestep has units of hours

@@ -187,6 +187,21 @@ public:
   */
   double getGrowthVelocity(double S) const override;
 
+  /**
+  @brief Rate per unit area at a given saturation index, in the units of
+  rateConstant: positive below 1 (dissolution), 0 at 1, negative above 1
+  (growth).
+
+  Growth uses the dissolution parameters if there is no precipitation block.
+  */
+  double ratePerArea(double SI) const;
+
+  double getMolesDissolved(double SI) const override;
+
+private:
+  double areaTimesStep_ = 0.0; /**< Area in the present time step, with the
+                                    humidity and temperature factors, multiplied
+                                    by the length of the step [m2 h] */
 }; // End of SaturatingRateModel class
 
 #endif // SRC_THAMESLIB_SATURATINGRATEMODEL_H_

@@ -25,6 +25,8 @@ as possible.
 
 // #include "../GEMS3K-standalone/GEMS3K/node.h"
 // #include "../Resources/include/nlohmann/json.hpp"
+#include <functional>
+#include <map>
 #include "Exceptions.h"
 #include "GelDensificationParameters.h"
 #include "global.h"
@@ -506,6 +508,11 @@ class ChemicalSystem {
       the present time step. All other kinetic phases react by exactly the
       amount that their rate law gives */
   std::set<int> stopAtEquilibrium_;
+
+  /** Only for phases that start the present time step at equilibrium: moles
+      that would dissolve in the step at a given saturation index (negative for
+      growth) */
+  std::map<int, std::function<double(double)>> molesDissolvedAt_;
 
   double *ICMoles_;     /**< List of number of moles of each IC in system */
   double *ICResiduals_; /**< List of errors in IC moles for mass balance */
@@ -3422,9 +3429,30 @@ public:
   }
 
   /**
+  @brief Provide the rate law of a phase that starts the time step at
+  equilibrium.
+
+  Its rate is zero at the start, which says nothing about its rate later in the
+  step. solveWithEquilibriumStops uses the rate law to find how much it could
+  react when the solution changes. All other phases keep the rate from the start
+  of the step.
+
+  @param phaseId is the microstructure phase id
+  @param moles gives the moles that would dissolve in the present time step at
+  a given saturation index, and is negative if the phase would grow
+  */
+  void setMolesDissolvedAt(const int phaseId,
+                           std::function<double(double)> moles) {
+    molesDissolvedAt_[phaseId] = moles;
+  }
+
+  /**
   @brief Forget which phases may stop at equilibrium, before a new time step
   */
-  void clearStopAtEquilibrium() { stopAtEquilibrium_.clear(); }
+  void clearStopAtEquilibrium() {
+    stopAtEquilibrium_.clear();
+    molesDissolvedAt_.clear();
+  }
 
   /**
   @brief Run GEMS for one time step, and stop kinetic phases at equilibrium.
@@ -3436,6 +3464,12 @@ public:
   index of 1. If GEMS then chooses an amount outside the range between no
   reaction and the full kinetic amount, fix the phase at the nearer end of that
   range and solve again.
+
+  The full kinetic amount comes from the saturation index at the start of the
+  step. A phase that starts at equilibrium would not react at all, even if other
+  phases use up its elements during the step. So for a phase that starts at
+  equilibrium, the range is extended to the amount for the saturation index at
+  the end of the first solve. This is done at most once for each phase in a step.
 
   GEMS is never given a narrow range to work in, because it often fails to
   converge when a phase is pressed against one end of a narrow range.

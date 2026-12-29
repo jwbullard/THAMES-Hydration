@@ -3234,8 +3234,11 @@ void ChemicalSystem::solveWithEquilibriumStops(const double time) {
     int DCId;
     double start; // moles at the start of the step
     double full;  // moles after reacting by the full kinetic amount
+    double least; // fewest and most moles that the kinetics allows
+    double most;
     AmountRule rule;
-    double moles; // moles to hold, unless GEMS chooses the amount
+    double moles;   // moles to hold, unless GEMS chooses the amount
+    bool mayExtend; // true if the kinetic range may still be extended
   };
 
   const double tolSI = 1.0e-4;     // tolerance on a saturation index of 1
@@ -3253,9 +3256,7 @@ void ChemicalSystem::solveWithEquilibriumStops(const double time) {
     const double full = (DCUpperLimit_[DCId] > start) ? DCUpperLimit_[DCId]
                                                       : DCLowerLimit_[DCId];
     AmountRule rule = AmountRule::fullReaction;
-    if (std::fabs(full - start) < tolMoles) {
-      rule = AmountRule::heldAtRangeEnd; // not worth another solve
-    } else if (full > start) {
+    if (full > start) {
       // A precipitating phase must not use up an element. If its full amount
       // needs too much of one, let GEMS choose the amount from the beginning.
       for (int i = 0; i < numICs_; ++i) {
@@ -3267,14 +3268,16 @@ void ChemicalSystem::solveWithEquilibriumStops(const double time) {
           rule = AmountRule::chosenByGEMS;
       }
     }
-    phases.push_back({phaseId, DCId, start, full, rule, full});
+    const bool mayExtend = (molesDissolvedAt_.count(phaseId) > 0);
+    phases.push_back({phaseId, DCId, start, full, std::min(start, full),
+                      std::max(start, full), rule, full, mayExtend});
 
     // The mass is read back from GEMS after the solve
     microPhaseMass_[phaseId] = start * getDCMolarMass(DCId);
   }
 
   // Each phase can only go from fullReaction to chosenByGEMS to heldAtRangeEnd,
-  // so this loop always ends
+  // and its range is extended at most once, so this loop always ends
   bool solveAgain = true;
   while (solveAgain) {
     solveAgain = false;
@@ -3301,18 +3304,37 @@ void ChemicalSystem::solveWithEquilibriumStops(const double time) {
         const double SI =
             pow(10, node_->Ph_SatInd(microPhaseMembers_[p.phaseId][0]));
         const bool passedEquilibrium =
-            (p.full < p.start) ? (SI > 1.0 + tolSI) : (SI < 1.0 - tolSI);
-        if (passedEquilibrium) {
+            (p.moles < p.start && SI > 1.0 + tolSI) ||
+            (p.moles > p.start && SI < 1.0 - tolSI);
+
+        // Other phases can change the solution a lot during the step, so the
+        // kinetics must also allow the amount for the new saturation index,
+        // which can be in the other direction
+        bool rangeGrew = false;
+        if (p.mayExtend) {
+          const double end =
+              std::max(0.0, p.start - molesDissolvedAt_[p.phaseId](SI));
+          rangeGrew = (end < p.least - tolMoles || end > p.most + tolMoles);
+          if (rangeGrew) {
+            p.mayExtend = false;
+            p.least = std::min(p.least, end);
+            p.most = std::max(p.most, end);
+            p.moles = end;
+          }
+        }
+
+        if (passedEquilibrium || (rangeGrew && p.moles > p.start)) {
+          // For growth, the solution may not hold enough for the new amount
           p.rule = AmountRule::chosenByGEMS;
+          solveAgain = true;
+        } else if (rangeGrew) {
           solveAgain = true;
         }
       } else if (p.rule == AmountRule::chosenByGEMS) {
-        const double least = std::min(p.start, p.full);
-        const double most = std::max(p.start, p.full);
         const double found = node_->DC_n(p.DCId);
-        if (found < least - tolMoles || found > most + tolMoles) {
+        if (found < p.least - tolMoles || found > p.most + tolMoles) {
           p.rule = AmountRule::heldAtRangeEnd;
-          p.moles = (found < least) ? least : most;
+          p.moles = (found < p.least) ? p.least : p.most;
           solveAgain = true;
         }
       }

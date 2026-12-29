@@ -2075,6 +2075,17 @@ void KineticController::calculateKineticStep(double time, const double timestep,
           // reaction to the full amount.
           finalMoles_[midx] = keepNumDCMoles;
           chemSys_->setStopAtEquilibrium(phaseDissolvedId[midx], mayStop);
+          // Must be decided here, once per step, because Controller may solve
+          // the step several times, and each solve changes the saturation index
+          const bool startsAtEquilibrium =
+              std::fabs(chemSys_->getMicroPhaseSI(phaseDissolvedId[midx]) -
+                        1.0) < AT_EQUILIBRIUM;
+          if (mayStop && startsAtEquilibrium && !skipOuterForJMAK) {
+            const KineticModel *model = phaseKineticModel_[midx];
+            chemSys_->setMolesDissolvedAt(
+                phaseDissolvedId[midx],
+                [model](double SI) { return model->getMolesDissolved(SI); });
+          }
           chemSys_->setDCLowerLimit(
               DCId, mayStop ? std::min(DCMoles_[DCId], keepNumDCMoles)
                             : keepNumDCMoles);

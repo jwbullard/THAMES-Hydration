@@ -205,6 +205,16 @@ public:
   virtual double getGrowthVelocity(double /*S*/) const { return 0.0; }
 
   /**
+  @brief Moles of the phase that would dissolve in the present time step if the
+  saturation index had the given value during the whole step.
+
+  Uses the surface area and time step of the last call to calculateKineticStep.
+  Negative if the phase would grow. The default of 0 means that the rate law
+  does not provide this.
+  */
+  virtual double getMolesDissolved(double /*SI*/) const { return 0.0; }
+
+  /**
   @brief Drain the integer part of the CNT accumulator (batched placement count).
   Default: 0 (no accumulator).
   */
