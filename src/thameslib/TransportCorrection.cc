@@ -76,9 +76,21 @@ double shellCorrectionFactor(double k, double C_eq,
     }
     const double dEff = pickDEff(bin.dominantShellPhaseId, params);
     if (dEff <= 0.0) continue;
-    // Da_bin = k * δ_bin / (D_eff * C_eq)
-    // See TransportCorrection.h for the derivation. For linear
-    // f(Ω) = 1 - Ω this collapses to 1 / (1 + Da_bin).
+    // Da is the Damkohler number of this bin: how fast the surface can
+    // react compared with how fast ions can diffuse through the shell.
+    //
+    //   Da = (surface reaction rate) / (diffusion rate)
+    //      = k / (D_eff * C_eq / δ) = k * δ / (D_eff * C_eq)
+    //
+    //   k      surface rate constant          [mol/m2/s]
+    //   δ      shell thickness                [m]
+    //   D_eff  diffusivity through the shell  [m2/s]
+    //   C_eq   equilibrium concentration      [mol/m3]
+    //
+    // With these units Da has no units. Small Da: diffusion keeps up and
+    // the shell hardly matters. Large Da: diffusion is too slow and limits
+    // the rate. The rate is multiplied by 1 / (1 + Da). See
+    // TransportCorrection.h for the derivation.
     const double Da = k * bin.deltaRep / (dEff * C_eq);
     factor += bin.siteFraction / (1.0 + Da);
     weightSum += bin.siteFraction;

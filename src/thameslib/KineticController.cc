@@ -1347,7 +1347,9 @@ void KineticController::parseSaturatingRateSubBlock(
   };
 
   SaturatingRateParameters params;
-  params.rateConstant = readValue("rateConstant");
+  // Rate constant input with units (mol/m2/s)
+  // But immediately convert it to mol/m2/h within model
+  params.rateConstant = readValue("rateConstant") * S_PER_H;
   params.B = readValue("B");
   params.n = readValue("n");
   target = params;

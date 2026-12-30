@@ -186,6 +186,23 @@ void testShellCorrectionFactor() {
                "single-bin Da=0.1 → factor = 1/1.1");
   }
 
+  // Case 3b: values typical of alite, in the units the models must use.
+  //   k = 1.25e-4 mol/m2/s, δ = 1e-6 m, D = 1e-13 m2/s, C_eq = 125 mol/m3
+  //   Da = 1.25e-4 · 1e-6 / (1e-13 · 125) = 10, factor = 1/11
+  {
+    TransportParameters alite = params;
+    alite.dEff = 1e-13;
+    xport::ShellStats s;
+    s.numSitesReached = 100;
+    xport::ShellBin bin;
+    bin.deltaRep = 1e-6;
+    bin.siteFraction = 1.0;
+    bin.dominantShellPhaseId = 3;
+    s.bins.push_back(bin);
+    const double f = xport::shellCorrectionFactor(1.25e-4, 125.0, s, alite);
+    expectNear(f, 1.0 / 11.0, 1e-12, "alite values in SI units: Da = 10");
+  }
+
   // Case 4: bimodal 50/50 with δ_thin = 0.1, δ_thick = 10.
   //   Da_thin = 1 · 0.1 / (1 · 10) = 0.01 → f_thin = 1/1.01 ≈ 0.990099
   //   Da_thick = 1 · 10  / (1 · 10) = 1.0  → f_thick = 1/2   = 0.5

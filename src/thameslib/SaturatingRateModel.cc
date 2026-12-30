@@ -171,11 +171,12 @@ void SaturatingRateModel::calculateKineticStep(const double timestep,
     // xport::solveSurfaceConcentration; the linear closed form is
     // exact only for f(Ω) = 1 − Ω.
     if (transport_.has_value() && limitingDCId_ >= 0) {
-      const double waterMass = chemSys_->getDCMoles("H2O@") *
-                               chemSys_->getDCMolarMass("H2O@") * 0.001;
-      if (waterMass > 0.0 && S > 0.0 && std::fabs(S - 1.0) > 1e-12) {
+      // Volume of water [m3], so that concentrations are in mol/m3
+      const double waterVolume = chemSys_->getDCMoles("H2O@") *
+                                 chemSys_->getDCMolarVolume("H2O@");
+      if (waterVolume > 0.0 && S > 0.0 && std::fabs(S - 1.0) > 1e-12) {
         const double C_bulk =
-            chemSys_->getDCMoles(limitingDCId_) / waterMass;
+            chemSys_->getDCMoles(limitingDCId_) / waterVolume;
         const double stoich = (transport_->stoich > 0.0) ?
                               transport_->stoich : 1.0;
         const double C_eq = C_bulk / std::pow(S, 1.0 / stoich);
@@ -184,7 +185,7 @@ void SaturatingRateModel::calculateKineticStep(const double timestep,
               microPhaseId_, transport_->normalRadiusVoxels,
               transport_->maxWalkSteps, transport_->numShellBins);
           const double shellCorr = xport::shellCorrectionFactor(
-              dissolution_->rateConstant, C_eq, stats, *transport_);
+              dissolution_->rateConstant / S_PER_H, C_eq, stats, *transport_);
           if (shellCorr > 0.0 && shellCorr <= 1.0) {
             if (verbose_) {
               std::clog << "  SaturatingRateModel/shell: " << name_
@@ -426,9 +427,11 @@ double SaturatingRateModel::getGrowthVelocity(double S) const {
   const SaturatingRateParameters &pp =
       precipitation_.has_value() ? *precipitation_ : *dissolution_;
 
-  // Surface-normal molar rate: mol / m^2 / s. sat::precipitationRate
+  // Surface-normal molar rate: mol / m^2 / s, so the rate constant is
+  // converted from per hour to per second. sat::precipitationRate
   // returns the magnitude (positive) at Omega > 1.
-  const double r = sat::precipitationRate(pp.rateConstant, pp.B, pp.n, S);
+  const double r =
+      sat::precipitationRate(pp.rateConstant / S_PER_H, pp.B, pp.n, S);
 
   // Convert to linear velocity: m/s = (mol/m^2/s) * (m^3/mol).
   // Uses the DC's physical molar volume from GEMS (m^3/mol).

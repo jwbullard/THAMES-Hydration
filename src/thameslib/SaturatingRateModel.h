@@ -188,9 +188,8 @@ public:
   double getGrowthVelocity(double S) const override;
 
   /**
-  @brief Rate per unit area at a given saturation index, in the units of
-  rateConstant: positive below 1 (dissolution), 0 at 1, negative above 1
-  (growth).
+  @brief Rate per unit area [mol/m2/h] at a given saturation index: positive
+  below 1 (dissolution), 0 at 1, negative above 1 (growth).
 
   Growth uses the dissolution parameters if there is no precipitation block.
   */

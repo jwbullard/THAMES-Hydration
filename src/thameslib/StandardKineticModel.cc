@@ -253,17 +253,18 @@ void StandardKineticModel::calculateKineticStep(const double timestep,
     // phases moving from PK to SR/Standard need the same audit.
     //
     // Guards: no correction applied when the transport block is
-    // absent, the limiting DC isn't in the database, water mass is
+    // absent, the limiting DC isn't in the database, water volume is
     // zero (init edge case), the phase is at equilibrium (SI==1),
     // or the phase's ShellStats came back empty (no dissolution
     // sites yet).
     if (transport_.has_value() && limitingDCId_ >= 0) {
-      const double waterMass = chemSys_->getDCMoles("H2O@") *
-                               chemSys_->getDCMolarMass("H2O@") * 0.001;
-      if (waterMass > 0.0 && saturationIndex > 0.0 &&
+      // Volume of water [m3], so that concentrations are in mol/m3
+      const double waterVolume = chemSys_->getDCMoles("H2O@") *
+                                 chemSys_->getDCMolarVolume("H2O@");
+      if (waterVolume > 0.0 && saturationIndex > 0.0 &&
           std::fabs(saturationIndex - 1.0) > 1e-12) {
         const double C_bulk =
-            chemSys_->getDCMoles(limitingDCId_) / waterMass;
+            chemSys_->getDCMoles(limitingDCId_) / waterVolume;
         // C_eq derived from bulk state: SI = (C/C_eq)^stoich (dilute
         // activity ≈ concentration). See TransportParameters::stoich
         // docs for the physical meaning.
@@ -276,7 +277,7 @@ void StandardKineticModel::calculateKineticStep(const double timestep,
               microPhaseId_, transport_->normalRadiusVoxels,
               transport_->maxWalkSteps, transport_->numShellBins);
           const double shellCorr = xport::shellCorrectionFactor(
-              dissolutionRateConst_, C_eq, stats, *transport_);
+              dissolutionRateConst_ / S_PER_H, C_eq, stats, *transport_);
           if (shellCorr > 0.0 && shellCorr <= 1.0) {
             if (verbose_) {
               std::clog << "  StandardKineticModel/shell: "
@@ -591,7 +592,8 @@ double StandardKineticModel::getGrowthVelocity(double S) const {
   // configuration.
   if (S <= 1.0) return 0.0;
 
-  const double r = dissolutionRateConst_ *
+  // Growth velocity is in m/s, so convert the rate constant to per second
+  const double r = (dissolutionRateConst_ / S_PER_H) *
                    std::pow(std::pow(S, siexp_) - 1.0, dfexp_);
   const double v_m = chemSys_->getDCMolarVolume(DCId_);
   return r * v_m;

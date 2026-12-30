@@ -297,12 +297,13 @@ void PozzolanicModel::calculateKineticStep(const double timestep,
     // nonlinearity would be tightened by a future switch to
     // xport::solveSurfaceConcentration.
     if (transport_.has_value() && limitingDCId_ >= 0) {
-      const double waterMass = chemSys_->getDCMoles("H2O@") *
-                               chemSys_->getDCMolarMass("H2O@") * 0.001;
-      if (waterMass > 0.0 && saturationIndex > 0.0 &&
+      // Volume of water [m3], so that concentrations are in mol/m3
+      const double waterVolume = chemSys_->getDCMoles("H2O@") *
+                                 chemSys_->getDCMolarVolume("H2O@");
+      if (waterVolume > 0.0 && saturationIndex > 0.0 &&
           std::fabs(saturationIndex - 1.0) > 1e-12) {
         const double C_bulk =
-            chemSys_->getDCMoles(limitingDCId_) / waterMass;
+            chemSys_->getDCMoles(limitingDCId_) / waterVolume;
         const double stoich = (transport_->stoich > 0.0) ?
                               transport_->stoich : 1.0;
         const double C_eq = C_bulk / std::pow(saturationIndex,
@@ -312,7 +313,7 @@ void PozzolanicModel::calculateKineticStep(const double timestep,
               microPhaseId_, transport_->normalRadiusVoxels,
               transport_->maxWalkSteps, transport_->numShellBins);
           const double shellCorr = xport::shellCorrectionFactor(
-              baserateconst, C_eq, stats, *transport_);
+              baserateconst / S_PER_H, C_eq, stats, *transport_);
           if (shellCorr > 0.0 && shellCorr <= 1.0) {
             if (verbose_) {
               std::clog << "  PozzolanicModel/shell: " << name_
@@ -734,7 +735,8 @@ double PozzolanicModel::getGrowthVelocity(double S) const {
   // Pozzolanic-specific dissolutionRateConst_/siexp_/dfexp_.
   if (S <= 1.0) return 0.0;
 
-  const double r = dissolutionRateConst_ *
+  // Growth velocity is in m/s, so convert the rate constant to per second
+  const double r = (dissolutionRateConst_ / S_PER_H) *
                    std::pow(std::pow(S, siexp_) - 1.0, dfexp_);
   const double v_m = chemSys_->getDCMolarVolume(DCId_);
   return r * v_m;

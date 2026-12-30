@@ -11,7 +11,8 @@ missing precipitation block naturally falls back to the dissolution
 values by microscopic reversibility.
 
 Units:
-- rateConstant: mol / (m^2 * s)
+- rateConstant: mol / (m^2 * h). The input file gives it per second, and
+  KineticController converts it when it reads the file.
 - B, n: dimensionless
 */
 

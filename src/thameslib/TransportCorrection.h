@@ -199,7 +199,7 @@ non-positive from pickDEff.
 
 @param k        kinetic rate constant [mol/m^2/s]
 @param C_eq     equilibrium concentration of the limiting DC
-                [mol/m^3, or any consistent unit]
+                [mol/m^3; mol/kg of water is 1000 times too small]
 @param stats    per-phase K-bin ShellStats
 @param params   the phase's transport parameters (for pickDEff)
 @return correction factor in (0, 1]
