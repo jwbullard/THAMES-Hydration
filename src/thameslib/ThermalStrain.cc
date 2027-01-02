@@ -2710,11 +2710,14 @@ void ThermalStrain::stress() {
         ///
         /// Compute the strain energy for each element.
         ///
+        /// This is a sum over all 36 terms, so the total starts at zero.
+        ///
 
+        strainengy_[m] = 0.0;
         for (int ii = 0; ii < 6; ii++) {
           for (int jj = 0; jj < 6; jj++) {
-            strainengy_[m] = 0.5 * elestrain_[m][ii] * cmod_[pix_[m]][ii][jj] *
-                             elestrain_[m][jj];
+            strainengy_[m] += 0.5 * elestrain_[m][ii] *
+                              cmod_[pix_[m]][ii][jj] * elestrain_[m][jj];
           }
         }
 
