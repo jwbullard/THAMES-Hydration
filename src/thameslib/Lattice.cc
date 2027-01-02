@@ -1386,7 +1386,7 @@ bool Lattice::hasMoistNeighbor(const int siteID, const int neighborRange,
 // instrumentation — no rate law consumes the output yet.
 // ---------------------------------------------------------------------
 
-xport::Vec3 Lattice::estimateOutwardNormal(int siteId,
+transport::Vec3 Lattice::estimateOutwardNormal(int siteId,
                                            double normalRadiusVoxels) const {
   // Porosity-weighted centroid inside a ball of radius r around siteId.
   // Uses microPhaseWettingWeightInt_[phaseId] (electrolyte = 100000 → weight 1,
@@ -1441,7 +1441,7 @@ xport::Vec3 Lattice::estimateOutwardNormal(int siteId,
     }
   }
 
-  xport::Vec3 out;
+  transport::Vec3 out;
   if (sumW <= 0.0) return out;  // degenerate: no porosity in ball
   const double mx = sumWx / sumW;
   const double my = sumWy / sumW;
@@ -1454,11 +1454,11 @@ xport::Vec3 Lattice::estimateOutwardNormal(int siteId,
   return out;
 }
 
-xport::ShellHit Lattice::walkToElectrolyte(int startSiteId,
-                                           const xport::Vec3 &normal,
+transport::ShellHit Lattice::walkToElectrolyte(int startSiteId,
+                                           const transport::Vec3 &normal,
                                            int maxSteps,
                                            int reactantPhaseId) const {
-  xport::ShellHit hit;
+  transport::ShellHit hit;
 
   // Degenerate normal (all zeros) — can't walk.
   const double mag2 =
@@ -1509,13 +1509,13 @@ xport::ShellHit Lattice::walkToElectrolyte(int startSiteId,
   return hit;
 }
 
-xport::ShellStats Lattice::computeShellStats(int phaseId,
+transport::ShellStats Lattice::computeShellStats(int phaseId,
                                              double normalRadiusVoxels,
                                              int maxWalkSteps,
                                              int numBins) const {
   // Guard: unknown phase → empty stats.
   if (phaseId < 0 || phaseId >= numMicroPhases_) {
-    return xport::aggregateShellDistribution({}, {}, numBins);
+    return transport::aggregateShellDistribution({}, {}, numBins);
   }
 
   // Non-const call: getDissolutionSites is not marked const in
@@ -1525,7 +1525,7 @@ xport::ShellStats Lattice::computeShellStats(int phaseId,
   try {
     sites = iface.getDissolutionSites();
   } catch (...) {
-    return xport::aggregateShellDistribution({}, {}, numBins);
+    return transport::aggregateShellDistribution({}, {}, numBins);
   }
 
   std::vector<double> deltasMeters;
@@ -1535,9 +1535,9 @@ xport::ShellStats Lattice::computeShellStats(int phaseId,
 
   for (size_t i = 0; i < sites.size(); ++i) {
     const int siteId = sites[i].getId();
-    const xport::Vec3 nrm =
+    const transport::Vec3 nrm =
         estimateOutwardNormal(siteId, normalRadiusVoxels);
-    const xport::ShellHit hit =
+    const transport::ShellHit hit =
         walkToElectrolyte(siteId, nrm, maxWalkSteps, phaseId);
 
     if (!hit.reachedElectrolyte) {
@@ -1569,7 +1569,7 @@ xport::ShellStats Lattice::computeShellStats(int phaseId,
     dominantShellIds.push_back(dominant);
   }
 
-  return xport::aggregateShellDistribution(deltasMeters, dominantShellIds,
+  return transport::aggregateShellDistribution(deltasMeters, dominantShellIds,
                                            numBins);
 }
 

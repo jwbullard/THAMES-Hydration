@@ -29,7 +29,6 @@ PozzolanicModel::PozzolanicModel() {
 
   dissolutionRateConst_ = 0.0;
   diffusionRateConstEarly_ = 0.0;
-  diffusionRateConstLate_ = 0.0;
   surfaceAreaMultiplier_ = 1.0;
 
   ///
@@ -99,7 +98,6 @@ PozzolanicModel::PozzolanicModel(ChemicalSystem *cs, Lattice *lattice,
   setSurfaceAreaMultiplier(kineticData.surfaceAreaMultiplier);
   setDissolutionRateConst(kineticData.dissolutionRateConst);
   setDiffusionRateConstEarly(kineticData.diffusionRateConstEarly);
-  setDiffusionRateConstLate(kineticData.diffusionRateConstLate);
   setDissolvedUnits(kineticData.dissolvedUnits);
   setSiexp(kineticData.siexp);
   setDfexp(kineticData.dfexp);
@@ -130,19 +128,8 @@ PozzolanicModel::PozzolanicModel(ChemicalSystem *cs, Lattice *lattice,
   // Copy transport parameters if present. See
   // StandardKineticModel.cc for the resolution semantics of
   // limitingDCId_.
-  transport_ = kineticData.transport;
+  setTransport(kineticData);
   humidity_ = kineticData.humidity;
-  limitingDCId_ = -1;
-  if (transport_.has_value() && !transport_->limitingDCName.empty()) {
-    limitingDCId_ = chemSys_->getDCIdOrMinusOne(transport_->limitingDCName);
-    if (limitingDCId_ < 0) {
-      std::clog << "  WARNING: PozzolanicModel[" << name_
-                << "] transport block names limitingDC='"
-                << transport_->limitingDCName
-                << "' which is not in the current DC database. "
-                   "Shell correction disabled for this phase." << endl;
-    }
-  }
 
   arrhenius_ = exp((activationEnergy_ / GASCONSTANT) *
                    ((1.0 / refT_) - (1.0 / temperature_)));
@@ -157,6 +144,17 @@ PozzolanicModel::PozzolanicModel(ChemicalSystem *cs, Lattice *lattice,
   leachTime_ = 1.0e10;
 
   return;
+}
+
+double PozzolanicModel::drivingForce(double SI) const {
+  if (SI < 1.0)
+    return pow(1.0 - pow(SI, siexp_), dfexp_);
+  return -pow(pow(SI, siexp_) - 1.0, dfexp_);
+}
+
+double PozzolanicModel::surfaceRate(double SI) const {
+  return (surfaceRateConst_ / S_PER_H) * surfaceAreaMultiplier_ * arrhenius_ *
+         drivingForce(SI);
 }
 
 void PozzolanicModel::calculateKineticStep(const double timestep,
@@ -288,46 +286,9 @@ void PozzolanicModel::calculateKineticStep(const double timestep,
     // double saturationIndex = solut_->getSI(GEMPhaseId_);
     double saturationIndex = chemSys_->getMicroPhaseSI(microPhaseId_);
 
-    // Shell-diffusion series-resistance correction. See the block
-    // comment in StandardKineticModel.cc::calculateKineticStep for
-    // the derivation (linear-rate closed form → factor = 1/(1+Da)
-    // summed per bin), the C_eq caveat tied to the ln K corrections
-    // in S56/S57, and the guard rationale. The linear closed form
-    // is exact only for f(Ω) = 1 − Ω; Pozzolanic's Avrami-Cottrell
-    // nonlinearity would be tightened by a future switch to
-    // xport::solveSurfaceConcentration.
-    if (transport_.has_value() && limitingDCId_ >= 0) {
-      // Volume of water [m3], so that concentrations are in mol/m3
-      const double waterVolume = chemSys_->getDCMoles("H2O@") *
-                                 chemSys_->getDCMolarVolume("H2O@");
-      if (waterVolume > 0.0 && saturationIndex > 0.0 &&
-          std::fabs(saturationIndex - 1.0) > 1e-12) {
-        const double C_bulk =
-            chemSys_->getDCMoles(limitingDCId_) / waterVolume;
-        const double stoich = (transport_->stoich > 0.0) ?
-                              transport_->stoich : 1.0;
-        const double C_eq = C_bulk / std::pow(saturationIndex,
-                                              1.0 / stoich);
-        if (C_bulk > 0.0 && C_eq > 0.0) {
-          const auto stats = lattice_->computeShellStats(
-              microPhaseId_, transport_->normalRadiusVoxels,
-              transport_->maxWalkSteps, transport_->numShellBins);
-          const double shellCorr = xport::shellCorrectionFactor(
-              baserateconst / S_PER_H, C_eq, stats, *transport_);
-          if (shellCorr > 0.0 && shellCorr <= 1.0) {
-            if (verbose_) {
-              std::clog << "  PozzolanicModel/shell: " << name_
-                        << " C_bulk=" << C_bulk << " C_eq=" << C_eq
-                        << " SI=" << saturationIndex
-                        << " shellCorr=" << shellCorr
-                        << " (area " << area << " -> "
-                        << area * shellCorr << ")" << endl;
-            }
-            area *= shellCorr;
-          }
-        }
-      }
-    }
+    // Products that cover the phase slow it down if it has transport parameters
+    measureShell();
+    calcEquilibriumConcentration(saturationIndex);
 
     if (!doTweak)
       std::clog << "      PozzolanicModel::calculateKineticStep      - "
@@ -347,15 +308,18 @@ void PozzolanicModel::calculateKineticStep(const double timestep,
     // area has units of m2 of phase per 100 g of total solid
     // Therefore dissrate has units of mol of phase per 100 g of all solid
     // per h
-    if (saturationIndex < 1.0) {
-      dissrate = baserateconst * rhFactor_ * pow(ohActivity, ohexp_) * area *
-                 pow(waterActivity, 2.0) * (1.0 - (lossOnIgnition_ / 100.0)) *
-                 (sio2_)*pow((1.0 - pow(saturationIndex, siexp_)), dfexp_);
-    } else {
-      dissrate = -baserateconst * rhFactor_ * pow(ohActivity, ohexp_) * area *
-                 pow(waterActivity, 2.0) * (1.0 - (lossOnIgnition_ / 100.0)) *
-                 (sio2_)*pow((pow(saturationIndex, siexp_) - 1.0), dfexp_);
+    // Everything in the rate law except the area and the saturation index
+    surfaceRateConst_ = baserateconst * rhFactor_ * pow(ohActivity, ohexp_) *
+                        pow(waterActivity, 2.0) *
+                        (1.0 - (lossOnIgnition_ / 100.0)) * (sio2_);
+    const double shell = shellFactor(saturationIndex);
+    if (verbose_ && shellCeq_ > 0.0) {
+      std::clog << "  PozzolanicModel/shell: " << name_ << " C_eq=" << shellCeq_
+                << " mol/m3, SI=" << saturationIndex << " factor=" << shell << endl;
     }
+    dissrate = baserateconst * rhFactor_ * pow(ohActivity, ohexp_) * area *
+               pow(waterActivity, 2.0) * (1.0 - (lossOnIgnition_ / 100.0)) *
+               (sio2_)*drivingForce(saturationIndex) * shell;
 
     /// Assume steady-state diffusion, with the surface being
     /// at equilibrium and the bulk being at the current

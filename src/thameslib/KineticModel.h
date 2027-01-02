@@ -29,6 +29,7 @@ kinetic models without knowing which support CNT. See
 #include "HumidityParameters.h"
 #include "KineticData.h"
 #include "Lattice.h"
+#include "TransportStats.h"
 
 /**
 @class KineticModel
@@ -82,6 +83,48 @@ protected:
   double rhFactor_;               /**< Rate multiplier f(rh_); see
                                        HumidityParameters.h */
   HumidityParameters humidity_;   /**< h0 and exponent of f(rh) */
+
+  std::optional<TransportParameters> transport_; /**< Diffusion through the
+                                       shell of products; empty = no shell
+                                       correction */
+  int limitingDCId_ = -1;         /**< Id of the ion that diffuses through the
+                                       shell; -1 = no shell correction */
+  transport::ShellStats shell_;       /**< Shell thicknesses in the present step */
+  double shellCeq_ = 0.0;         /**< Concentration of that ion at which the
+                                       phase is at equilibrium [mol/m3]; 0 = no
+                                       shell correction */
+
+  /**
+  @brief Store the transport parameters and find the id of the limiting ion.
+  Warns, and leaves the correction off, if the database does not have the ion.
+  */
+  void setTransport(const KineticData &kineticData);
+
+  /**
+  @brief Measure the thickness of the shell on the microstructure, over the whole
+  surface of the phase. Does nothing if the phase has no transport parameters.
+  */
+  void measureShell();
+
+  /**
+  @brief Calculate the concentration of the limiting ion at which the phase would
+  be at equilibrium, from its concentration and the saturation index now.
+  */
+  void calcEquilibriumConcentration(double SI);
+
+  /**
+  @brief Factor between 0 and 1 by which the shell slows the reaction at a given
+  saturation index. 1 if the phase has no transport parameters. Uses the results
+  of measureShell and calcEquilibriumConcentration.
+  */
+  double shellFactor(double SI) const;
+
+  /**
+  @brief Rate per square meter of the phase's surface in the microstructure
+  [mol/m2/s], without a shell, at a given saturation index. Positive for
+  dissolution and negative for growth.
+  */
+  virtual double surfaceRate(double /*SI*/) const { return 0.0; }
 
 public:
   /**

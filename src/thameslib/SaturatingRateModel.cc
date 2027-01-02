@@ -69,22 +69,7 @@ SaturatingRateModel::SaturatingRateModel(ChemicalSystem *cs, Lattice *lattice,
   // CNT block if configured for this phase.
   nucleation_ = kineticData.nucleation;
 
-  // Copy in transport parameters if present. See
-  // StandardKineticModel.cc for the resolution semantics of
-  // limitingDCId_.
-  transport_ = kineticData.transport;
   humidity_ = kineticData.humidity;
-  limitingDCId_ = -1;
-  if (transport_.has_value() && !transport_->limitingDCName.empty()) {
-    limitingDCId_ = chemSys_->getDCIdOrMinusOne(transport_->limitingDCName);
-    if (limitingDCId_ < 0) {
-      std::clog << "  WARNING: SaturatingRateModel[" << name_
-                << "] transport block names limitingDC='"
-                << transport_->limitingDCName
-                << "' which is not in the current DC database. "
-                   "Shell correction disabled for this phase." << endl;
-    }
-  }
 
   surfaceAreaMultiplier_ = kineticData.surfaceAreaMultiplier;
   dissolvedUnits_ = kineticData.dissolvedUnits;
@@ -96,6 +81,7 @@ SaturatingRateModel::SaturatingRateModel(ChemicalSystem *cs, Lattice *lattice,
 
   modelName_ = "SaturatingRateModel";
   name_ = kineticData.name;
+  setTransport(kineticData); // needs the name, for its warning
   microPhaseId_ = kineticData.microPhaseId;
   DCId_ = kineticData.DCId;
   GEMPhaseId_ = kineticData.GEMPhaseId;
@@ -123,7 +109,12 @@ double SaturatingRateModel::ratePerArea(double SI) const {
 }
 
 double SaturatingRateModel::getMolesDissolved(double SI) const {
-  return areaTimesStep_ * ratePerArea(SI);
+  return areaTimesStep_ * ratePerArea(SI) * shellFactor(SI);
+}
+
+double SaturatingRateModel::surfaceRate(double SI) const {
+  return (ratePerArea(SI) / S_PER_H) * surfaceAreaMultiplier_ * rhFactor_ *
+         arrhenius_;
 }
 
 void SaturatingRateModel::calculateKineticStep(const double timestep,
@@ -162,43 +153,9 @@ void SaturatingRateModel::calculateKineticStep(const double timestep,
                 << std::setw(3) << std::right << microPhaseId_ << " / "
                 << std::setw(15) << std::left << name_ << " / " << S << endl;
 
-    // Shell-diffusion series-resistance correction. See the block
-    // comment in StandardKineticModel.cc::calculateKineticStep for
-    // the derivation (linear-rate closed form → factor = 1/(1+Da)
-    // summed per bin), the C_eq caveat tied to the ln K corrections
-    // in S56/S57, and the guard rationale. SR's near-equilibrium
-    // nonlinearity would be tightened by a future switch to
-    // xport::solveSurfaceConcentration; the linear closed form is
-    // exact only for f(Ω) = 1 − Ω.
-    if (transport_.has_value() && limitingDCId_ >= 0) {
-      // Volume of water [m3], so that concentrations are in mol/m3
-      const double waterVolume = chemSys_->getDCMoles("H2O@") *
-                                 chemSys_->getDCMolarVolume("H2O@");
-      if (waterVolume > 0.0 && S > 0.0 && std::fabs(S - 1.0) > 1e-12) {
-        const double C_bulk =
-            chemSys_->getDCMoles(limitingDCId_) / waterVolume;
-        const double stoich = (transport_->stoich > 0.0) ?
-                              transport_->stoich : 1.0;
-        const double C_eq = C_bulk / std::pow(S, 1.0 / stoich);
-        if (C_bulk > 0.0 && C_eq > 0.0 && dissolution_.has_value()) {
-          const auto stats = lattice_->computeShellStats(
-              microPhaseId_, transport_->normalRadiusVoxels,
-              transport_->maxWalkSteps, transport_->numShellBins);
-          const double shellCorr = xport::shellCorrectionFactor(
-              dissolution_->rateConstant / S_PER_H, C_eq, stats, *transport_);
-          if (shellCorr > 0.0 && shellCorr <= 1.0) {
-            if (verbose_) {
-              std::clog << "  SaturatingRateModel/shell: " << name_
-                        << " C_bulk=" << C_bulk << " C_eq=" << C_eq
-                        << " SI=" << S << " shellCorr=" << shellCorr
-                        << " (area " << area << " -> "
-                        << area * shellCorr << ")" << endl;
-            }
-            area *= shellCorr;
-          }
-        }
-      }
-    }
+    // Products that cover the phase slow it down if it has transport parameters
+    measureShell();
+    calcEquilibriumConcentration(S);
 
     // Sign convention (matches StandardKineticModel):
     //   dissolution  -> positive dissrate  (solid mass decreases)
@@ -215,7 +172,12 @@ void SaturatingRateModel::calculateKineticStep(const double timestep,
                 << endl;
       precipitationFallbackLogged_ = true;
     }
-    dissrate = ratePerArea(S) * rhFactor_ * area * arrhenius_;
+    const double shell = shellFactor(S);
+    if (verbose_ && shellCeq_ > 0.0) {
+      std::clog << "  SaturatingRateModel/shell: " << name_ << " C_eq=" << shellCeq_
+                << " mol/m3, SI=" << S << " factor=" << shell << endl;
+    }
+    dissrate = ratePerArea(S) * rhFactor_ * area * arrhenius_ * shell;
     areaTimesStep_ = rhFactor_ * area * arrhenius_ * timestep;
 
     // dissrate: mol of phase per 100 g of total solid per hour

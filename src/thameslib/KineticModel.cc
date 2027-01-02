@@ -5,6 +5,10 @@
 */
 #include "KineticModel.h"
 
+#include <cmath>
+
+#include "TransportCorrection.h"
+
 using std::cout;
 using std::endl;
 
@@ -76,4 +80,49 @@ void KineticModel::zeroKineticDCMoles() {
     exit(1);
   }
   return;
+}
+
+void KineticModel::setTransport(const KineticData &kineticData) {
+  transport_ = kineticData.transport;
+  limitingDCId_ = -1;
+  if (!transport_.has_value() || transport_->limitingDCName.empty()) return;
+  limitingDCId_ = chemSys_->getDCIdOrMinusOne(transport_->limitingDCName);
+  if (limitingDCId_ < 0) {
+    std::clog << "  WARNING: " << modelName_ << "[" << name_
+              << "] transport block names limitingDC='"
+              << transport_->limitingDCName
+              << "' which is not in the current DC database. "
+                 "Shell correction disabled for this phase."
+              << std::endl;
+  }
+}
+
+void KineticModel::measureShell() {
+  if (!transport_.has_value() || limitingDCId_ < 0) return;
+  shell_ = lattice_->computeShellStats(
+      microPhaseId_, transport_->normalRadiusVoxels, transport_->maxWalkSteps,
+      transport_->numShellBins);
+}
+
+void KineticModel::calcEquilibriumConcentration(double SI) {
+  shellCeq_ = 0.0;
+  if (!transport_.has_value() || limitingDCId_ < 0 || SI <= 0.0) return;
+
+  // Volume of water [m3], so that concentrations are in mol/m3
+  const double waterVolume =
+      chemSys_->getDCMoles("H2O@") * chemSys_->getDCMolarVolume("H2O@");
+  if (waterVolume <= 0.0) return;
+
+  const double stoich = (transport_->stoich > 0.0) ? transport_->stoich : 1.0;
+  const double bulk = chemSys_->getDCMoles(limitingDCId_) / waterVolume;
+  shellCeq_ = bulk / std::pow(SI, 1.0 / stoich);
+}
+
+double KineticModel::shellFactor(double SI) const {
+  if (shellCeq_ <= 0.0 || SI <= 0.0) return 1.0;
+  const double stoich = (transport_->stoich > 0.0) ? transport_->stoich : 1.0;
+  const double bulk = shellCeq_ * std::pow(SI, 1.0 / stoich);
+  return transport::shellCorrectionFactor(
+      [this](double x) { return surfaceRate(x); }, SI, bulk, shell_,
+      *transport_);
 }

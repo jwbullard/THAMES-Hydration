@@ -83,18 +83,12 @@ protected:
   double nucleationAccumulator_ = 0.0;
       /**< Fractional-voxel accumulator drained when it crosses 1.0 */
 
-  std::optional<TransportParameters> transport_;
-      /**< Shell-diffusion parameters (opt-in, per phase). Empty =
-           no shell correction; rate law uses the uncorrected
-           saturating form. */
-  int limitingDCId_ = -1;
-      /**< DC id of the limiting species. See StandardKineticModel.h
-           for the resolution/fallback semantics. */
-
   bool precipitationFallbackLogged_ = false;
       /**< First-time-only latch: logs one line when the model falls
            back to dissolution_ parameters for the precipitation branch
            because the input JSON omitted the precipitation block. */
+
+  double surfaceRate(double SI) const override;
 
 public:
   /**

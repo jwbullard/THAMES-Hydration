@@ -2,7 +2,7 @@
 @file TransportCorrection.h
 @brief Series-resistance rate math for shell-diffusion-limited kinetics.
 
-Free functions in namespace `xport`. Consumed by the concrete kinetic
+Free functions in namespace `transport`. Consumed by the concrete kinetic
 models (Standard / SaturatingRate / Pozzolanic) to compute an effective
 rate that combines the surface-reaction kinetic law with a Fickian
 diffusion resistance through the product shell.
@@ -12,25 +12,17 @@ verbatim at `docs/transport_kinetics_brainstorm.md`. Opt-in per phase
 via a `transport` sub-block under `kinetic_data`; absent that block,
 kinetic models fall back to their prior no-shell rate calculation.
 
-Current state of the pieces exposed by this header:
-  - `shellCorrectionFactor` — the production path. Closed-form
-    linear-rate correction summed over the per-phase K-bin δ
-    histogram. All three kinetic models call this today.
-  - `solveSurfaceConcentration` — Brent iteration on an arbitrary
-    driving-force functor. Implemented and unit-tested (see
-    `test_transport_correction`) but NOT called from any kinetic
-    model as of 2026-09-12. Reserved for a future switch when we
-    want the true SR nonlinearity at the flux balance instead of
-    the linear closed-form. Tracked in `docs/DEFERRED.md`.
-  - `pickDEff` — currently returns the block's global `dEff`
-    regardless of shell composition. A per-shell-phase D_eff map
-    (Ca+2 through C-S-H vs Ca+2 through AFm, etc.) is a deferred
-    refinement; the plumbing to select on `bin.dominantShellPhaseId`
-    is already in `shellCorrectionFactor`.
+Pieces exposed by this header:
+  - `shellCorrectionFactor`: called by the kinetic models through
+    `KineticModel::shellFactor`. Averages over the shell-thickness bins.
+  - `solveSurfaceSI`: saturation index at the surface under one shell
+    thickness, from the balance between reaction and diffusion.
+  - `pickDEff`: returns the block's `dEff` whatever the shell is made of.
+    Different diffusivities for different products are not implemented.
 
-C_eq caveat for readers coming in cold. The kinetic models compute
-C_eq at the call site from the reactant's own saturation index via
-C_eq = C_bulk / SI^(1/stoich). Numerically physical values (mM to
+C_eq caveat for readers coming in cold.
+`KineticModel::calcEquilibriumConcentration` computes C_eq
+from the reactant's own saturation index via C_eq = C_bulk / SI^(1/stoich). Numerically physical values (mM to
 hundreds of mM for typical species) depend on the equilibrium
 constant being physically correct. Pre-Session-56, ln K(C3S) was
 off by ~26 units, S(Alite) was ~1e-14 in a real paste, and C_eq
@@ -46,10 +38,12 @@ this file's translation unit pulls in <cmath>.
 #ifndef SRC_THAMESLIB_TRANSPORTCORRECTION_H_
 #define SRC_THAMESLIB_TRANSPORTCORRECTION_H_
 
+#include <functional>
+
 #include "TransportParameters.h"
 #include "TransportStats.h"
 
-namespace xport {
+namespace transport {
 
 /**
 @brief Kinetic-only surface reaction rate for logging / calibration.
@@ -75,54 +69,21 @@ mol/m^3, area is m^2, delta is m, dEff is m^2/s).
 double diffusionRate(double dEff, double area, double deltaC, double delta);
 
 /**
-@brief Solve the steady-state flux-balance equation for the reactant-
-       surface concentration under a linear-Fick driving-force closure.
+@brief Saturation index of the solution at the surface, under a shell.
 
-Assumes the kinetic law is f(Ω) = 1 - Ω (dissolution) or f(Ω) = Ω - 1
-(precipitation) near equilibrium. Returns C_surf that satisfies
+Solves  stoich * r(SI_surf) = dEff * (C_surf - C_bulk) / delta,  where
+SI_surf = SI * (C_surf / C_bulk)^stoich. The result lies between SI and 1.
 
-    k · (1 - C_surf / C_eq)  =  dEff · (C_surf - C_bulk) / delta
-
-which is the closed form for the linear regime.
+@param rateAt  rate law: saturation index -> rate [mol/m2/s], positive for
+               dissolution and negative for growth
+@param SI      saturation index in the pore solution
+@param C_bulk  concentration of the limiting ion in the pore solution [mol/m3]
+@param dEff    diffusivity through the shell [m2/s]
+@param delta   shell thickness [m]
+@param stoich  moles of the limiting ion per mole of solid
 */
-double solveSurfaceConcentrationLinear(double k, double C_eq, double dEff,
-                                       double delta, double C_bulk);
-
-/**
-@brief Solve the steady-state flux-balance equation for arbitrary
-       driving-force f(Ω) via Brent's root-finder.
-
-NOT CURRENTLY WIRED: all three kinetic models use
-`shellCorrectionFactor` (linear closed-form) as of 2026-09-12.
-Wiring this true-nonlinear path is a POST_ALPHA refinement — see
-"Shell-diffusion long-duration validation run" in docs/DEFERRED.md
-and its "Refinements that may be worth landing first" list.
-
-Solves for C_surf that satisfies
-
-    k · f(C_surf / C_eq)  =  dEff · (C_surf - C_bulk) / delta
-
-The caller supplies a driving-force functor. For dissolution, f is
-positive at Ω < 1 and zero at Ω = 1 (Standard's (1-Ω^p)^q, SR's
-saturating form). For precipitation the sign convention is caller's
-choice — the function only cares that the flux balance holds.
-
-Brent bracketing:
-  - Dissolution (C_bulk < C_eq): C_surf is bracketed by [C_bulk, C_eq].
-  - Precipitation (C_bulk > C_eq): bracket is [C_eq, C_bulk].
-  - Equilibrium (C_bulk == C_eq): C_surf = C_bulk = C_eq; return early.
-
-Converges to relative tolerance 1e-8 within ~30 iterations for typical
-kinetic laws. Returns C_bulk (no-op fallback) if the bracket is
-degenerate or the function values don't have opposite signs at the
-endpoints (shouldn't happen for well-behaved f but be defensive).
-
-Cost: ~5-10 f() evaluations per call for typical shell parameters.
-Suitable for K bins × N phases per cycle without dominating wall time.
-*/
-double solveSurfaceConcentration(double k, double C_eq, double dEff,
-                                 double delta, double C_bulk,
-                                 double (*f_driving)(double omega));
+double solveSurfaceSI(const std::function<double(double)> &rateAt, double SI,
+                      double C_bulk, double dEff, double delta, double stoich);
 
 /**
 @brief Pick D_eff for a specific shell composition.
@@ -149,65 +110,24 @@ here is the only remaining step.
 double pickDEff(int shellPhaseId, const TransportParameters &params);
 
 /**
-@brief Compute the bin-weighted series-resistance rate correction
-       factor for a phase with a shell.
+@brief Factor between 0 and 1 by which the shell slows the reaction.
 
-Consumes the K-bin ShellStats produced by
-Lattice::computeShellStats. For each bin with representative
-thickness δ_bin and dominant shell composition c_bin, computes the
-per-bin Damköhler number
+For each bin of shell thickness, finds the saturation index at the surface and
+takes the rate there divided by the rate without a shell. The factor is the
+average over the bins, weighted by their share of the surface sites. Bare
+sites (thickness 0) count as 1.
 
-    Da_bin = k * δ_bin / (D_eff(c_bin) * C_eq)
-
-and the per-bin correction factor 1 / (1 + Da_bin). Weights by
-bin.siteFraction and sums.
-
-Returned factor multiplies the caller's kinetic-only rate to give
-the shell-corrected rate:
-
-    r_effective = r_kinetic_at_bulk_omega * factor
-
-Derivation of the closed form (for the linear rate law
-`r = k · (1 − C_surf/C_eq)`, dissolution): steady-state flux
-balance across the shell reads
-
-    k · (1 − C_surf/C_eq)  =  D_eff · (C_surf − C_bulk) / δ
-
-Solving for C_surf and substituting back into `r`, then dividing
-by the no-shell rate `r_bulk = k · (1 − C_bulk/C_eq)`, collapses
-to `1 / (1 + Da)` with `Da = k · δ / (D_eff · C_eq)`. Summing
-that per-bin correction weighted by `siteFraction` gives the
-returned factor.
-
-For the linear driving-force this is EXACT (per-bin steady-state
-flux balance). For nonlinear f (Standard's (1-Ω^p)^q, SR's
-saturating form), it is a first-order approximation that is exact
-near equilibrium and degrades gracefully far from equilibrium.
-Wiring `solveSurfaceConcentration` per bin for exact nonlinear
-behavior is deferred (see that function's doc); the API of this
-function will not change when that switch happens.
-
-C_eq numerical sanity: the caller derives C_eq from the reactant's
-saturation index (`C_eq = C_bulk / SI^(1/stoich)`). Values only
-land in a physical range (mM to hundreds of mM) when the phase's
-equilibrium constant is itself physical — see the file-level
-docstring's note about the S56 / S57 ln K corrections.
-
-Guards: returns 1.0 (no correction) if ShellStats is empty, if any
-bin has degenerate δ_bin ≤ 0 or C_eq ≤ 0, or if D_eff comes back
-non-positive from pickDEff.
-
-@param k        kinetic rate constant [mol/m^2/s]
-@param C_eq     equilibrium concentration of the limiting DC
-                [mol/m^3; mol/kg of water is 1000 times too small]
-@param stats    per-phase K-bin ShellStats
-@param params   the phase's transport parameters (for pickDEff)
-@return correction factor in (0, 1]
+@param rateAt  rate law, as in solveSurfaceSI
+@param SI      saturation index in the pore solution
+@param C_bulk  concentration of the limiting ion in the pore solution [mol/m3]
+@param stats   shell thicknesses over the surface of the phase
+@param params  transport parameters of the phase
+@return the factor; 1 if there is no shell or no driving force
 */
-double shellCorrectionFactor(double k, double C_eq,
-                             const ShellStats &stats,
+double shellCorrectionFactor(const std::function<double(double)> &rateAt,
+                             double SI, double C_bulk, const ShellStats &stats,
                              const TransportParameters &params);
 
-}  // namespace xport
+}  // namespace transport
 
 #endif  // SRC_THAMESLIB_TRANSPORTCORRECTION_H_

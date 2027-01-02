@@ -118,19 +118,8 @@ StandardKineticModel::StandardKineticModel(ChemicalSystem *cs, Lattice *lattice,
   // Resolve the limiting-DC name to a DC id once here; if the
   // database doesn't have that DC name, disable the shell correction
   // for this phase by leaving limitingDCId_ at -1.
-  transport_ = kineticData.transport;
+  setTransport(kineticData);
   humidity_ = kineticData.humidity;
-  limitingDCId_ = -1;
-  if (transport_.has_value() && !transport_->limitingDCName.empty()) {
-    limitingDCId_ = chemSys_->getDCIdOrMinusOne(transport_->limitingDCName);
-    if (limitingDCId_ < 0) {
-      std::clog << "  WARNING: StandardKineticModel[" << name_
-                << "] transport block names limitingDC='"
-                << transport_->limitingDCName
-                << "' which is not in the current DC database. "
-                   "Shell correction disabled for this phase." << endl;
-    }
-  }
 
   arrhenius_ = exp((activationEnergy_ / GASCONSTANT) *
                    ((1.0 / refT_) - (1.0 / temperature_)));
@@ -154,7 +143,12 @@ double StandardKineticModel::drivingForce(double SI) const {
 }
 
 double StandardKineticModel::getMolesDissolved(double SI) const {
-  return molesPerStep_ * drivingForce(SI);
+  return molesPerStep_ * drivingForce(SI) * shellFactor(SI);
+}
+
+double StandardKineticModel::surfaceRate(double SI) const {
+  return (dissolutionRateConst_ / S_PER_H) * surfaceAreaMultiplier_ *
+         rhFactor_ * arrhenius_ * drivingForce(SI);
 }
 
 void StandardKineticModel::calculateKineticStep(const double timestep,
@@ -225,74 +219,9 @@ void StandardKineticModel::calculateKineticStep(const double timestep,
 
     double saturationIndex = chemSys_->getMicroPhaseSI(microPhaseId_);
 
-    // Shell-diffusion series-resistance correction. When the phase
-    // has a transport block and the limiting DC resolved to a valid
-    // id, multiply `area` by a per-bin-averaged scalar factor.
-    //
-    // Derivation (linear rate law r = k·(1 − C_surf/C_eq),
-    // dissolution): steady-state flux balance across the shell
-    //
-    //   k · (1 − C_surf/C_eq)  =  D_eff · (C_surf − C_bulk) / δ
-    //
-    // Solving for C_surf and dividing by the no-shell rate at C_bulk
-    // gives correction = 1 / (1 + Da) with Da = k·δ/(D_eff·C_eq).
-    // xport::shellCorrectionFactor sums that per-bin, weighted by
-    // the site fraction in each bin of the K-bin δ histogram. For
-    // the linear rate this is EXACT; for Standard's (1-Ω^p)^q with
-    // p or q ≠ 1 it is a first-order approximation that is exact
-    // near equilibrium. Nonlinear-exact Brent solve is available
-    // in xport::solveSurfaceConcentration for a future switch.
-    //
-    // C_eq is derived from bulk state: assuming dilute-solution
-    // activity ≈ concentration and single-species-dominant
-    // behavior, SI = (C_bulk/C_eq)^stoich, so
-    // C_eq = C_bulk / SI^(1/stoich). Note the numeric magnitude of
-    // C_eq is only physically sensible after the phase's ln K is
-    // itself physical — the S56/S57 Alite and C3A corrections did
-    // this for CemData18-Babushkin heritage phases; future clinker
-    // phases moving from PK to SR/Standard need the same audit.
-    //
-    // Guards: no correction applied when the transport block is
-    // absent, the limiting DC isn't in the database, water volume is
-    // zero (init edge case), the phase is at equilibrium (SI==1),
-    // or the phase's ShellStats came back empty (no dissolution
-    // sites yet).
-    if (transport_.has_value() && limitingDCId_ >= 0) {
-      // Volume of water [m3], so that concentrations are in mol/m3
-      const double waterVolume = chemSys_->getDCMoles("H2O@") *
-                                 chemSys_->getDCMolarVolume("H2O@");
-      if (waterVolume > 0.0 && saturationIndex > 0.0 &&
-          std::fabs(saturationIndex - 1.0) > 1e-12) {
-        const double C_bulk =
-            chemSys_->getDCMoles(limitingDCId_) / waterVolume;
-        // C_eq derived from bulk state: SI = (C/C_eq)^stoich (dilute
-        // activity ≈ concentration). See TransportParameters::stoich
-        // docs for the physical meaning.
-        const double stoich = (transport_->stoich > 0.0) ?
-                              transport_->stoich : 1.0;
-        const double C_eq = C_bulk / std::pow(saturationIndex,
-                                              1.0 / stoich);
-        if (C_bulk > 0.0 && C_eq > 0.0) {
-          const auto stats = lattice_->computeShellStats(
-              microPhaseId_, transport_->normalRadiusVoxels,
-              transport_->maxWalkSteps, transport_->numShellBins);
-          const double shellCorr = xport::shellCorrectionFactor(
-              dissolutionRateConst_ / S_PER_H, C_eq, stats, *transport_);
-          if (shellCorr > 0.0 && shellCorr <= 1.0) {
-            if (verbose_) {
-              std::clog << "  StandardKineticModel/shell: "
-                        << name_ << " C_bulk=" << C_bulk
-                        << " C_eq=" << C_eq
-                        << " SI=" << saturationIndex
-                        << " shellCorr=" << shellCorr
-                        << " (area " << area << " -> "
-                        << area * shellCorr << ")" << endl;
-            }
-            area *= shellCorr;
-          }
-        }
-      }
-    }
+    // Products that cover the phase slow it down if it has transport parameters
+    measureShell();
+    calcEquilibriumConcentration(saturationIndex);
 
     if (!doTweak)
       std::clog << "      StandardKineticModel::calculateKineticStep - "
@@ -310,8 +239,13 @@ void StandardKineticModel::calculateKineticStep(const double timestep,
     // equation for quartz.  Needs to be calibrated for silica fume, but
     // hopefully the BET area and LOI will help do that.
 
+    const double shell = shellFactor(saturationIndex);
+    if (verbose_ && shellCeq_ > 0.0) {
+      std::clog << "  StandardKineticModel/shell: " << name_ << " C_eq=" << shellCeq_
+                << " mol/m3, SI=" << saturationIndex << " factor=" << shell << endl;
+    }
     dissrate = dissolutionRateConst_ * rhFactor_ * area * arrhenius_ *
-               drivingForce(saturationIndex);
+               drivingForce(saturationIndex) * shell;
     molesPerStep_ =
         dissolutionRateConst_ * rhFactor_ * area * arrhenius_ * timestep;
 

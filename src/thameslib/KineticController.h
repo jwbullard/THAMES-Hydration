@@ -287,7 +287,6 @@ public:
     kineticData.critDOR = 0.0;
     kineticData.dissolutionRateConst = 0.0;
     kineticData.diffusionRateConstEarly = 0.0;
-    kineticData.diffusionRateConstLate = 0.0;
     kineticData.siexp = kineticData.dfexp = 0.0;
     kineticData.dorexp = kineticData.ohexp = 0.0;
     kineticData.dissolvedUnits = 1.0;

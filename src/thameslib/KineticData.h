@@ -31,10 +31,8 @@ kg
     - `n3` is the Parrot and Killoh <i>N</i><sub>3</sub> parameter for the phase
     - `dissolutionRateConst` is a generic rate constant for dissolution or
 growth (flux units)
-    - `diffusionRateConstEarly` is a generic rate constant for early-age
-diffusion (flux units)
-    - `diffusionRateConstLate` is a generic rate constant for later-age
-diffusion (flux units)
+    - `diffusionRateConstEarly` sets the upper limit that diffusion puts on the
+rate, used only by PozzolanicModel (flux units)
     - `dissolvedUnits` is the number of DC units produced by unit dissolution
 reaction
     - `siexp` is the exponent on the saturation index in the rate equation
@@ -85,7 +83,6 @@ struct KineticData {
   double critDOR; /**< Critical degree of reaction (hydration) for w/c effect */
   double dissolutionRateConst;    /**< Generic rate constant [mol/m2/s] */
   double diffusionRateConstEarly; /**< Generic rate constant [mol/m2/s] */
-  double diffusionRateConstLate;  /**< Generic rate constant [mol/m2/s] */
   double dissolvedUnits; /**< Number of DC units produced by unit dissolution */
   double siexp;          /**< Exponent on saturation index [unitless] */
   double dfexp;          /**< Exponent on driving force [unitless] */

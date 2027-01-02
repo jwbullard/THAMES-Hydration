@@ -956,7 +956,7 @@ public:
   //      voxels traversed before reaching an electrolyte voxel; that
   //      count times the voxel resolution IS the local shell thickness.
   //   3. Aggregate per-phase into a K-bin equal-frequency histogram
-  //      (xport::aggregateShellDistribution).
+  //      (transport::aggregateShellDistribution).
   //
   // Empty-neighborhood and infinite-shell cases are handled: sites that
   // fail to reach electrolyte within maxSteps are reported as δ = ∞ and
@@ -984,7 +984,7 @@ public:
   @param normalRadiusVoxels  ball radius in voxel units, e.g. 2.5
   @return unit-length outward-normal estimate
   */
-  xport::Vec3 estimateOutwardNormal(int siteId,
+  transport::Vec3 estimateOutwardNormal(int siteId,
                                     double normalRadiusVoxels) const;
 
   /**
@@ -1010,8 +1010,8 @@ public:
   @param reactantPhaseId   the dissolving phase
   @return ShellHit with delta count, reached flag, and per-step phase ids
   */
-  xport::ShellHit walkToElectrolyte(int startSiteId,
-                                    const xport::Vec3 &normal,
+  transport::ShellHit walkToElectrolyte(int startSiteId,
+                                    const transport::Vec3 &normal,
                                     int maxSteps,
                                     int reactantPhaseId) const;
 
@@ -1022,7 +1022,7 @@ public:
   Iterates the phase's dissolution sites via
   `interface_[phaseId].getDissolutionSites()`, runs the normal +
   walk pipeline for each, aggregates via
-  `xport::aggregateShellDistribution` into K equal-frequency bins.
+  `transport::aggregateShellDistribution` into K equal-frequency bins.
   Physical δ is stored in meters (walk count × `resolution_`).
 
   Returns an empty-bin ShellStats if the phase has no dissolution
@@ -1034,7 +1034,7 @@ public:
   @param numBins             K (>= 1); 1 collapses to a single scalar
   @return per-phase shell stats
   */
-  xport::ShellStats computeShellStats(int phaseId,
+  transport::ShellStats computeShellStats(int phaseId,
                                       double normalRadiusVoxels,
                                       int maxWalkSteps,
                                       int numBins) const;

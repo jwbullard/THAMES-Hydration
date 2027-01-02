@@ -32,7 +32,7 @@ void testMonodisperse() {
   const int N = 100;
   std::vector<double> deltas(N, 3.0e-6);
   std::vector<int> pids(N, 42);
-  auto stats = xport::aggregateShellDistribution(deltas, pids, 5);
+  auto stats = transport::aggregateShellDistribution(deltas, pids, 5);
   expect(stats.numSitesReached == 100, "all sites reached");
   expect(stats.bins.size() == 5, "K bins produced");
   // All bins should have the same representative δ (monodisperse).
@@ -58,7 +58,7 @@ void testBimodal() {
   std::vector<int> pids;
   for (int i = 0; i < 50; ++i) { deltas.push_back(1.0e-6); pids.push_back(10); }
   for (int i = 0; i < 50; ++i) { deltas.push_back(100.0e-6); pids.push_back(20); }
-  auto stats = xport::aggregateShellDistribution(deltas, pids, 2);
+  auto stats = transport::aggregateShellDistribution(deltas, pids, 2);
   expect(stats.numSitesReached == 100, "100 sites reached");
   expect(stats.bins.size() == 2, "K=2 bins");
   // Bin 0 should be the thin-shell bucket, bin 1 the thick.
@@ -77,7 +77,7 @@ void testBimodal() {
   expectNear(stats.deltaArithmeticRaw, 50.5e-6, 1e-12,
              "bimodal arithmetic mean");
   // Ratio arith/harmonic = 50.5e-6 / 1.98e-6 ≈ 25.5 → pathological.
-  expect(xport::distributionIsPathological(stats, 5.0),
+  expect(transport::distributionIsPathological(stats, 5.0),
          "bimodal distribution flagged pathological");
 }
 
@@ -93,7 +93,7 @@ void testUnreachedFiltered() {
     deltas.push_back(std::numeric_limits<double>::infinity());
     pids.push_back(-1);
   }
-  auto stats = xport::aggregateShellDistribution(deltas, pids, 3);
+  auto stats = transport::aggregateShellDistribution(deltas, pids, 3);
   expect(stats.numSitesTotal == 100, "100 sites total (incl unreached)");
   expect(stats.numSitesReached == 60, "60 sites reached");
   expect(stats.bins.size() == 3, "K=3 bins");
@@ -118,7 +118,7 @@ void testKEqualsOne() {
     deltas.push_back(i * 1.0e-6);
     pids.push_back(i);
   }
-  auto stats = xport::aggregateShellDistribution(deltas, pids, 1);
+  auto stats = transport::aggregateShellDistribution(deltas, pids, 1);
   expect(stats.bins.size() == 1, "single bin");
   expectNear(stats.bins[0].siteFraction, 1.0, 1e-12,
              "single-bin fraction = 1");
@@ -135,7 +135,7 @@ void testEmpty() {
   std::printf("\n--- empty input ---\n");
   std::vector<double> deltas;
   std::vector<int> pids;
-  auto stats = xport::aggregateShellDistribution(deltas, pids, 5);
+  auto stats = transport::aggregateShellDistribution(deltas, pids, 5);
   expect(stats.numSitesTotal == 0, "no total sites");
   expect(stats.numSitesReached == 0, "no reached sites");
   expect(stats.bins.size() == 1, "one placeholder empty bin");
@@ -147,7 +147,7 @@ void testZeroShellSite() {
   std::printf("\n--- one zero-shell site among many ---\n");
   std::vector<double> deltas = {0.0, 1.0e-6, 2.0e-6, 3.0e-6};
   std::vector<int> pids = {0, 1, 2, 3};
-  auto stats = xport::aggregateShellDistribution(deltas, pids, 2);
+  auto stats = transport::aggregateShellDistribution(deltas, pids, 2);
   expect(stats.numSitesReached == 4, "4 reached sites");
   // Physical: any site with δ=0 provides infinite conductance
   // (parallel resistor short-circuit) → aggregate harmonic → 0.

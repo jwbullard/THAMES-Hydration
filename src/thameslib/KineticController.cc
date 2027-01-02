@@ -523,31 +523,6 @@ void KineticController::parseKineticDataForStandard(
                         "dissolutionRateConst not found");
   }
 
-  // Rate constant for early-age diffusion input with units (mol/m2/s)
-  // But immediately convert it to mol/m2/h within model
-  pp = p.value().find("diffusionRateConstEarly");
-  if (pp != p.value().end()) {
-    kineticData.diffusionRateConstEarly = pp.value();
-    kineticData.diffusionRateConstEarly *= S_PER_H;
-  } else {
-    throw DataException("KineticController", "parseKineticDataForStandard",
-                        "diffusionRateConstEarly not found");
-  }
-
-  // Dissolution rate constant input with units (mol/m2/s)
-  // But immediately convert it to mol/m2/h within model
-  pp = p.value().find("diffusionRateConstLate");
-  if (pp != p.value().end()) {
-    kineticData.diffusionRateConstLate = pp.value();
-    kineticData.diffusionRateConstLate *= S_PER_H;
-  } else {
-    kineticData.diffusionRateConstLate = kineticData.diffusionRateConstEarly;
-    std::clog << "WARNING: For " << kineticData.name
-              << " diffusionRateConstLate not found; setting it to "
-                 "diffusionRateConstEarly"
-              << endl;
-  }
-
   // Number of DC units produced in dissociation reaction
   pp = p.value().find("dissolvedUnits");
   if (pp != p.value().end()) {
@@ -646,20 +621,6 @@ void KineticController::parseKineticDataForPozzolanic(
   } else {
     throw DataException("KineticController", "parseKineticDataForPozzolanic",
                         "diffusionRateConstEarly not found");
-  }
-
-  // Later-age diffusion rate constant input with units (mol/m2/s)
-  // But immediately convert it to mol/m2/h within model
-  pp = p.value().find("diffusionRateConstLate");
-  if (pp != p.value().end()) {
-    kineticData.diffusionRateConstLate = pp.value();
-    kineticData.diffusionRateConstLate *= S_PER_H;
-  } else {
-    kineticData.diffusionRateConstLate = kineticData.diffusionRateConstEarly;
-    std::clog << "WARNING: For " << kineticData.name
-              << " diffusionRateConstLate not found; setting it to "
-                 "diffusionRateConstEarly"
-              << endl;
   }
 
   // Number of DC units produced in dissociation reaction

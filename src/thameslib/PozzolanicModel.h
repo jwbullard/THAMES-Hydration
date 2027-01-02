@@ -58,8 +58,6 @@ protected:
                                         (mol/m2/h) */
   double diffusionRateConstEarly_; /**< Rate constant for early-age diffusion
                                         (mol/m2/h) */
-  double diffusionRateConstLate_;  /**< Rate constant for later-age diffusion
-                                        (mol/m2/h) */
   /**
   @brief Number of dissolved DC units per unit dissolution reaction
   */
@@ -79,12 +77,16 @@ protected:
   double nucleationAccumulator_ = 0.0;
       /**< fractional-voxel accumulator drained when it crosses 1.0 */
 
-  std::optional<TransportParameters> transport_;
-      /**< Shell-diffusion parameters (opt-in, per phase). Empty =
-           no shell correction. */
-  int limitingDCId_ = -1;
-      /**< DC id of the limiting species; see StandardKineticModel.h
-           for semantics. */
+  double surfaceRateConst_ = 0.0; /**< Surface rate in the present step without
+                                       the driving force [mol/m2/h] */
+
+  /**
+  @brief Part of the rate law that depends on the saturation index: positive
+  below 1 (dissolution), 0 at 1, negative above 1 (growth).
+  */
+  double drivingForce(double SI) const;
+
+  double surfaceRate(double SI) const override;
 
 public:
   /**
@@ -169,26 +171,6 @@ public:
   @return the early-age diffusion rate constant
   */
   double getDiffusionRateConstEarly() const { return diffusionRateConstEarly_; }
-
-  /**
-  @brief Set the later-age diffusion rate constant
-
-  @note NOT USED.
-
-  @param rc is the later-age diffusion rate constant value to use
-  */
-  void setDiffusionRateConstLate(const double rc) {
-    diffusionRateConstLate_ = max(rc, 0.0);
-  }
-
-  /**
-  @brief Get the later-age diffusion rate constant
-
-  @note NOT USED.
-
-  @return the later-age diffusion rate constant
-  */
-  double getDiffusionRateConstLate() const { return diffusionRateConstLate_; }
 
   /**
   @brief Set the exponent on the degree of reaction in the diffusion rate

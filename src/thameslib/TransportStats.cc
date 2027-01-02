@@ -14,7 +14,7 @@ or Lattice.
 #include <cmath>
 #include <unordered_map>
 
-namespace xport {
+namespace transport {
 
 namespace {
 
@@ -162,4 +162,4 @@ bool distributionIsPathological(const ShellStats &stats,
   return ratio > arithToHarmonicRatioThreshold;
 }
 
-}  // namespace xport
+}  // namespace transport

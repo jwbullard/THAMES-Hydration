@@ -24,7 +24,7 @@ No THAMES dependencies. Header-only, testable in isolation.
 #include <limits>
 #include <vector>
 
-namespace xport {
+namespace transport {
 
 /**
 @brief Minimal 3D vector for lattice-space directions. Unit vectors
@@ -134,6 +134,6 @@ Returns false for degenerate distributions (all δ = 0, no sites, etc).
 bool distributionIsPathological(const ShellStats &stats,
                                 double arithToHarmonicRatioThreshold = 5.0);
 
-}  // namespace xport
+}  // namespace transport
 
 #endif  // SRC_THAMESLIB_TRANSPORTSTATS_H_
